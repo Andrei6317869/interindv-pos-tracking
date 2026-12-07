@@ -1,0 +1,1281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beacon Network Simulator, v7</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Nunito:wght@500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* Built on the instructor's beacon_app.html (arena, adjacency matrix, controls). v4 adds, on top of v3: degree and component statistics, matrix storage sizes, the supernode matrix W, and a group check that uses one untrained message-passing pass over the feature vectors of the people who accepted. v3 added: a coordinator who walks in the arena but is not part of the connectivity graph,
+   temporary beacons, skills, consent chance, edge memory, a locked leader and release. Simulated data only. */
+:root {
+  --bg:#EDE8DC; --panel:#FBF8F1; --ink:#2A343C; --muted:#69727A; --line:#DDD5C4; --accent:#E2573B; --link:#A9B3BA;
+  --arena:#F3EEE2; --ok:#3E9E6B; --no:#D9534F; --shadow:0 1px 0 rgba(70,55,25,.05), 0 10px 28px rgba(70,55,25,.10);
+  --font-body:"Nunito",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --font-mono:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg:#16202A; --panel:#1F2C38; --ink:#E9EEF2; --muted:#9AA8B5; --line:#2E3E4C; --accent:#FF7A5C; --link:#52667A; --arena:#1A2631; --ok:#5CCB93; --no:#FF8A80; --shadow:0 10px 28px rgba(0,0,0,.35); color-scheme: dark; }
+}
+* { box-sizing:border-box; }
+html, body { margin:0; background:var(--bg); color:var(--ink); }
+body { font-family:var(--font-body); font-size:15px; line-height:1.5; -webkit-text-size-adjust:100%; }
+.page { max-width:1420px; margin:0 auto; padding:20px 16px 32px; }
+h1 { font-family:var(--font-body); font-weight:800; font-size:clamp(20px,4.5vw,26px); letter-spacing:-0.01em; margin:0 0 6px; text-wrap:balance; }
+.sub { margin:0 0 16px; color:var(--muted); max-width:78ch; }
+.app { display:grid; gap:16px; grid-template-columns:minmax(0,1fr); grid-template-areas:"stage" "controls" "results"; }
+@media (min-width:920px) { .app { grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); grid-template-areas:"stage results" "controls results"; align-items:start; } }
+.stage{grid-area:stage;} .controls{grid-area:controls;} .results{grid-area:results;}
+.card { background:var(--panel); border:none; border-radius:20px; padding:18px; box-shadow:var(--shadow); }
+.card h2 { font-size:12px; font-weight:600; letter-spacing:0.08em; text-transform:uppercase; color:var(--muted); margin:0 0 10px; }
+.stack { display:flex; flex-direction:column; gap:16px; }
+canvas { display:block; width:100%; border-radius:16px; }
+#net { aspect-ratio:1; background:var(--arena); max-height:680px; }
+.arenawrap { display:flex; gap:16px; align-items:flex-start; }
+.arenawrap #net { flex:1 1 0; min-width:0; width:auto; }
+.arenawrap .legend { flex:0 0 150px; flex-direction:column; flex-wrap:nowrap; gap:9px; margin:0; font-size:13px; padding-top:6px; }
+@media (min-width:1100px) { .app { grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); } }
+@media (max-width:1099px) { .arenawrap { flex-direction:column; } .arenawrap #net { width:100%; flex:none; } .arenawrap .legend { flex:none; flex-direction:row; flex-wrap:wrap; gap:6px 14px; } }
+#mat { aspect-ratio:1; max-width:420px; margin:0 auto; }
+#lay { aspect-ratio:1.5; background:var(--arena); }
+.legend { display:flex; flex-wrap:wrap; gap:6px 14px; margin:12px 2px 0; font-size:13px; color:var(--muted); }
+.legend span { display:inline-flex; align-items:center; gap:6px; }
+.sw { width:11px; height:11px; border-radius:50%; display:inline-block; }
+.hint { margin:8px 2px 0; font-size:13px; color:var(--muted); }
+.controls .grid { display:grid; gap:12px 20px; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); }
+.field label { display:flex; justify-content:space-between; font-size:14px; margin-bottom:2px; }
+.field output { font-family:var(--font-mono); color:var(--muted); font-variant-numeric:tabular-nums; }
+input[type=range] { width:100%; accent-color:var(--accent); height:26px; margin:0; }
+.row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:14px; }
+button { font:inherit; font-weight:700; color:var(--ink); background:var(--panel); border:2px solid var(--line); border-radius:999px; padding:9px 16px; min-height:40px; cursor:pointer; }
+button:hover { border-color:var(--muted); }
+button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+:focus-visible { outline:2px solid #1F6F8B; outline-offset:2px; }
+.check { display:inline-flex; align-items:center; gap:6px; font-size:14px; min-height:36px; cursor:pointer; }
+.check input { width:17px; height:17px; accent-color:var(--accent); }
+.skills { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; }
+input[type=number] { font:inherit; padding:6px 8px; width:120px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--ink); }
+table.t { width:100%; border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums; }
+table.t th, table.t td { border-bottom:1px solid var(--line); padding:4px 6px; text-align:right; }
+table.t th:first-child, table.t td:first-child { text-align:left; }
+table.t th { color:var(--muted); font-weight:500; }
+#log { font-family:var(--font-mono); font-size:12px; white-space:pre-wrap; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; min-height:120px; max-height:220px; overflow:auto; margin:0; }
+pre#ffText { font-family:var(--font-mono); font-size:12px; white-space:pre-wrap; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; margin:10px 0 0; max-height:260px; overflow:auto; }
+
+header { display:flex; flex-wrap:wrap; align-items:center; gap:4px 24px; margin-bottom:6px; }
+header h1 { margin:0; }
+header .sub, header details.more { flex:1 1 100%; }
+.lead { margin:0 0 12px; font-size:17px; line-height:1.55; max-width:70ch; }
+.tip { border-bottom:2px dotted var(--muted); cursor:help; position:relative; white-space:nowrap; }
+.tip:hover::after, .tip:focus::after { content:attr(data-tip); position:absolute; left:0; top:calc(100% + 8px); width:max-content; max-width:min(300px,78vw); white-space:normal; background:var(--ink); color:var(--panel); padding:9px 12px; border-radius:12px; font-size:13px; font-weight:600; line-height:1.4; z-index:30; box-shadow:0 8px 24px rgba(0,0,0,.25); }
+.tip.r:hover::after, .tip.r:focus::after { left:auto; right:0; }
+details.more { margin:0 0 6px; max-width:78ch; }
+details.more > summary { cursor:pointer; font-weight:700; color:var(--muted); padding:4px 0; }
+details.more .morebody { background:var(--panel); border-radius:16px; padding:6px 18px 14px; margin-top:6px; box-shadow:var(--shadow); color:var(--ink); }
+details.more h3 { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin:14px 0 4px; }
+details.more ol, details.more ul { margin:4px 0; padding-left:20px; } details.more li { margin:3px 0; }
+</style>
+</head>
+<body>
+<div class="page">
+<header>
+  <h1>Beacon Network Simulator <span id="modeTitle" style="font-weight:400;color:var(--muted)">| v7</span></h1>
+  <p class="lead" id="lead" hidden></p>
+  <details class="more"><summary>How it works, and what changed</summary><div class="morebody">
+    <h3>The steps</h3>
+    <ol>
+      <li>The coordinator picks the skills the task needs. The beacon sends the request to everyone within its <span class="tip" tabindex="0" data-tip="The beacon reaches everyone within this distance (30 m by default). Beyond it the request is not received.">range</span>.</li>
+      <li>A person who holds a requested skill may accept or decline (80 % accept by default). A profile is sent only after the person accepts, the <span class="tip" tabindex="0" data-tip="Nobody&#39;s profile leaves their device before they accept (REQSU-06).">consent gate</span>.</li>
+      <li>The beacon takes the people who accepted and checks that every requested skill is covered (the <span class="tip" tabindex="0" data-tip="One message-passing pass over those who accepted (a tiny graph network). It only reads who has which skill and always agrees with a plain count.">group check</span>). A valid group can be as small as one person if they hold every skill.</li>
+      <li>The group walks to the beacon and stands on the dotted ring. The task timer starts when <span class="tip" tabindex="0" data-tip="A member counts as arrived once inside the arrival distance of the beacon.">every member has arrived</span>. Afterwards they walk off together as a new group.</li>
+    </ol>
+    <h3>Wide view (extension)</h3>
+    <p style="margin:4px 0">More people in a large area, a walking coordinator and several groups at once. People are linked when within range R, and a request can hop from person to person along <span class="tip" tabindex="0" data-tip="Each hop is one person passing the request on to someone they are linked to. The default limit is 2 hops.">relay hops</span>. The page also draws the <span class="tip" tabindex="0" data-tip="A table with a 1 where two people are linked and a 0 where not.">adjacency matrix</span>, the <span class="tip" tabindex="0" data-tip="The second eigenvector of the graph Laplacian. Its sign splits a linked group into two sides.">Fiedler vector</span> and the <span class="tip" tabindex="0" data-tip="W = SᵀAS: one row and column per group; the diagonal counts links inside a group, the rest links between groups.">supernode matrix W</span>. This view shows how the idea might scale. It is not part of the proof of concept.</p>
+    <h3>What changed</h3>
+    <ul>
+      <li><b>v7</b>: beacon view and wide view in one page; walking groups steer around each other and around the beacon; members re-space themselves on the ring as others arrive; arrival distance; 3 skills per person; new look; reasons for failed requests in the log.</li>
+      <li><b>v6</b>: fixed beacon with 10 people and the same group rule as the board, PoC trials button, seeded and repeatable.</li>
+      <li><b>v5</b>: sizes in metres, walking groups, delivery that follows the hallway measurements (L-13 to L-15), Fiedler analysis.</li>
+      <li><b>v4</b>: group check by one message-passing pass over the people who accepted.</li>
+    </ul>
+  </div></details>
+</header>
+<main class="app">
+  <section class="stage card" aria-label="Arena">
+    <div class="arenawrap"><canvas id="net" role="img" aria-label="Arena with people, a coordinator, beacons and groups"></canvas>
+    <div class="legend" id="legend"></div></div>
+  </section>
+
+  <section class="controls card" aria-label="Controls">
+    <h2>Controls</h2>
+    <div class="grid">
+      <div class="field"><label for="n">People <output id="nOut"></output></label><input id="n" type="range" min="10" max="100" step="1" value="40"></div>
+      <div class="field"><label for="ar">Arena radius, m <output id="arOut"></output></label><input id="ar" type="range" min="5" max="100" step="5" value="100"></div>
+      <div class="field"><label for="cp">Copies per message (firmware sends 3) <output id="cpOut"></output></label><input id="cp" type="range" min="1" max="3" step="1" value="3"></div>
+      <div class="field"><label for="cv">Coordinator speed, m/s <output id="cvOut"></output></label><input id="cv" type="range" min="1" max="15" step="0.5" value="6"></div>
+      <div class="field"><label for="spr">Group spread, m (applies on Reset) <output id="sprOut"></output></label><input id="spr" type="range" min="1" max="15" step="0.5" value="6"></div>
+      <div class="field"><label for="fol">Tendency to follow the group, % (0 = everyone walks alone) <output id="folOut"></output></label><input id="fol" type="range" min="0" max="100" step="5" value="100"></div>
+      <div class="field"><label for="arv">Arrival distance to the beacon, m (a member counts as arrived only inside it) <output id="arvOut"></output></label><input id="arv" type="range" min="1" max="6" step="0.5" value="3"></div>
+      <div class="field"><label for="sps">Personal space between people, m <output id="spsOut"></output></label><input id="sps" type="range" min="0.5" max="3" step="0.1" value="1.2"></div>
+      <div class="field"><label for="dtz">Dot size, view only (1 = true size) <output id="dtzOut"></output></label><input id="dtz" type="range" min="1" max="6" step="0.5" value="1"></div>
+      <div class="field"><label for="k">Skills (A, B, C, ...) <output id="kOut"></output></label><input id="k" type="range" min="2" max="7" step="1" value="3"></div>
+      <div class="field"><label for="spp">Skills per person <output id="sppOut"></output></label><input id="spp" type="range" min="1" max="4" step="1" value="1"></div>
+      <div class="field"><label for="tmn">Skills asked per task, min <output id="tmnOut"></output></label><input id="tmn" type="range" min="1" max="4" step="1" value="2"></div>
+      <div class="field"><label for="tmx">Skills asked per task, max <output id="tmxOut"></output></label><input id="tmx" type="range" min="1" max="4" step="1" value="2"></div>
+      <div class="field"><label for="r">Watch-to-watch range R, m (assumed) <output id="rOut"></output></label><input id="r" type="range" min="1" max="15" step="0.5" value="5"></div>
+      <div class="field"><label for="br">Beacon range, m (assumed open-space limit; 30 m in the PoC view) <output id="brOut"></output></label><input id="br" type="range" min="5" max="300" step="5" value="100"></div>
+      <div class="field"><label for="pa">Chance a person accepts <output id="paOut"></output></label><input id="pa" type="range" min="0" max="1" step="0.05" value="0.8"></div>
+      <div class="field"><label for="ps">Members per requested skill <output id="psOut"></output></label><input id="ps" type="range" min="1" max="6" step="1" value="2"></div>
+      <div class="field"><label for="du">Task duration (s) <output id="duOut"></output></label><input id="du" type="range" min="10" max="120" step="1" value="45"></div>
+      <div class="field"><label for="iv">New request every (s) <output id="ivOut"></output></label><input id="iv" type="range" min="5" max="60" step="1" value="15"></div>
+      <div class="field"><label for="mg">Groups at once (max) <output id="mgOut"></output></label><input id="mg" type="range" min="1" max="4" step="1" value="2"></div>
+      <div class="field"><label for="hp">Relay hops <output id="hpOut"></output></label><input id="hp" type="range" min="0" max="10" step="1" value="2"></div>
+      <div class="field"><label for="sp">Walking speed, m/s <output id="spOut"></output></label><input id="sp" type="range" min="0" max="2" step="0.1" value="1"></div>
+    </div>
+    <div class="row" style="margin-top:12px"><span style="font-size:14px">Skills a manual request asks for:</span><span class="skills" id="skillBoxes"></span></div>
+    <div class="row">
+      <button id="play" class="primary" type="button">Pause</button>
+      <button id="place" type="button">Coordinator: place beacon now</button>
+      <label class="check"><input id="gnn" type="checkbox" checked>Group check (message-passing pass)</label>
+      <label class="check"><input id="meas" type="checkbox" checked>Measured delivery (L-13 to L-15)</label>
+      <label class="check"><input id="outl" type="checkbox" checked>Group outlines</label>
+            <label class="check"><input id="spec" type="checkbox" checked>Link colours = detected groups (Fiedler)</label>
+      <label class="check"><input id="auto" type="checkbox" checked>Automatic requests (random skills)</label>
+    </div>
+    <div class="row">
+      <label class="check" for="seed">Seed <input id="seed" type="number" value="20261404"></label>
+      <button id="reset" type="button">Reset</button>
+      <label class="check"><input id="rs" type="checkbox" checked>New random seed on Reset</label>
+      <label class="check" for="spd">Speed <select id="spd"><option value="1">1x</option><option value="2">2x</option><option value="4">4x</option></select></label>
+      <button id="ff" type="button">Fast-forward 15 min and report</button>
+      <button id="bt" type="button">Run 20 seeds (15 min each) and report</button>
+      <button id="poc" type="button">PoC trials: 5 runs x 40 requests</button>
+      <button id="dl" type="button">Download report (.txt)</button>
+    </div>
+
+    <pre id="ffText" aria-live="polite">Fast-forward (15 min) runs the same model without drawing and reports min / max / mean / std over repeated tasks.</pre>
+  </section>
+
+  <section class="results stack" aria-label="Results">
+    <div class="card wo">
+      <h2>Layers (coordinator, groups, people)</h2>
+      <canvas id="lay" role="img" aria-label="Layer view"></canvas>
+      <p class="hint">Layer 0 the coordinator, layer 1 each group as one node, layer 2 the people.</p>
+    </div>
+    <div class="card">
+      <h2>Run statistics</h2>
+      <table class="t" id="st"><tbody></tbody></table>
+      <p class="hint">Leader switches show why the leader is locked: picked again every moment, it would keep changing.</p>
+    </div>
+    <div class="card wo">
+      <h2>Graph metrics (read from A)</h2>
+      <table class="t" id="gm"><tbody></tbody></table>
+      <p class="hint">Degree = links per person. Component = people who can reach each other. Storage compares the full table, the upper triangle and CSR.</p>
+    </div>
+    <div class="card wo">
+      <details><summary style="cursor:pointer;font-weight:600">Fiedler vector of each linked group (analysis only, click to open)</summary>
+      <table class="t" id="fv"><tbody></tbody></table>
+      <p class="hint"><b>Detected groups.</b> Everyone is split into groups by repeated Fiedler cuts, one linked component at a time, but only when the cut is cheap (cut links / smaller side &lt; 0.5). It agrees with the real walking groups about as well as plain components do (0.65 vs 0.69), so it is analysis only; no decision uses it.</p>
+      <p class="hint">For each linked set of 3 or more people the panel builds L = D &minus; A and its second eigenvector (Fiedler vector). &lambda;<sub>2</sub> = 0 means already split; the signs give two sides. Analysis only: the simulator sees every link, a real beacon would not.</p></details>
+    </div>
+    <div class="card">
+      <h2>Where the numbers come from</h2>
+      <table class="t"><tbody>
+      <tr><td>Delivery curve (round trip, per ping)</td><td>measured: 1&ndash;2 m 0.99 (L-11); 10 m 0.97; 15 m 0.77; 20 m 0.66; 25 m 0.75; 30 m 0.58 (L-13 to L-15, busy indoor hallway, one watch). Not monotone: conditions changed between rounds. One direction = square root of it; 3 copies per message as in the firmware, assumed independent: in a busy hallway they are probably not, so the loss shown is optimistic (set copies to 1 to see the raw curve).</td></tr>
+      <tr><td>Beacon range 30 m</td><td>assumed; the outdoor test for REQSU-02 is not done. The measured delivery curve is from a noisy indoor hallway and stops at 30 m, so the extended (outdoor, open-space) view does not use it: measured delivery is off there and every message inside the range arrives. The range there (100 m) is an assumed open-space limit, not a measurement. The beacon view keeps 30 m and the measured curve.</td></tr>
+      <tr><td>Watch-to-watch range R = 5 m</td><td>assumed; never measured.</td></tr>
+      <tr><td>Acceptance, walking speed, arena size, group sizes</td><td>assumed.</td></tr>
+      <tr><td>Reply of an accepted person</td><td>goes back to the beacon along the relay path, every hop must succeed; the hardware does not relay yet (Project 2).</td></tr>
+      </tbody></table>
+    </div>
+    <div class="card wo">
+      <h2>Group matrix W = S<sup>T</sup> A S</h2>
+      <div id="wm" class="hint"></div>
+      <p class="hint">Rows and columns are groups. Diagonal = links inside (m(m&minus;1) for a full group), the rest = links between groups.</p>
+    </div>
+    <div class="card">
+      <h2>Group check (last call)</h2>
+      <pre id="gc" style="font-family:var(--font-mono);font-size:12px;white-space:pre-wrap;margin:0"></pre>
+      <p class="hint">One untrained message-passing pass over the people who accepted checks that every requested skill is present. It only reads the links.</p>
+    </div>
+    <div class="card"><h2>Event log</h2><pre id="log"></pre></div>
+    <div class="card wo">
+      <h2>Connectivity matrix A (0 or 1)</h2>
+      <canvas id="mat" role="img" aria-label="Weighted connectivity matrix"></canvas>
+      <label class="check"><input id="sortm" type="checkbox" checked>Group members first</label>
+      <p class="hint">Dark = 1 (linked now), white = 0. Members of the same working group are fully connected by definition.</p>
+    </div>
+  </section>
+</main>
+</div>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var SK = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
+  var GCOL = ['#2E9E5B', '#3B7DD8', '#C0392B', '#8E44AD', '#D4A017', '#16A5A5', '#D35D9E', '#7A8B3A', '#8D6E63', '#5D6D7E'];   // colours of the detected groups
+  var SKC = ['#58A9DE', '#F2B33D', '#E9785A', '#72C082', '#A98BDD', '#E88FB4', '#45B9AA'];   // flat, soft colours; letters on them are dark
+  var P = { spec: true, spp: 1, tmn: 2, tmx: 2, fixed: false, N: 40, K: 3, R: 5, BR: 100, pA: 0.8, perSkill: 2, dur: 45, interval: 15, maxG: 2, hops: 2, speed: 1, auto: true, gnn: true, arena: 100, meas: false, fied: false, spread: 6, space: 1.2, dot: 1, outl: true, copies: 3, cspeed: 6, follow: 100, arrive: 3 };
+  var CALL = 3, ARENA = 1;
+  function slotSpeed() { return 1.4 / P.arena; }
+  // measured round-trip delivery per ping (pooled over the three boards): 1-2 m L-11, 10-30 m L-13 to L-15 (busy indoor hallway, one watch)
+  var CURVE = [[0, 0.993], [2, 0.993], [10, 0.967], [15, 0.767], [20, 0.656], [25, 0.747], [30, 0.581]];
+  // the measured curve is an INDOOR, noisy-hallway result and only exists up to 30 m; it is used only where 'measured delivery' is on (beacon view)
+  function pRT(d) { if (d > 30) return 0; for (var k = 1; k < CURVE.length; k++) if (d <= CURVE[k][0]) { var a = CURVE[k - 1], b = CURVE[k]; return a[1] + (b[1] - a[1]) * (d - a[0]) / (b[0] - a[0]); } return 0; }
+  // one message is sent in 3 copies (as in the firmware); one direction succeeds with sqrt(round trip)
+  function pMsg(d) { var pr = pRT(d); if (pr <= 0) return 0; return 1 - Math.pow(1 - Math.sqrt(pr), P.copies); }
+  function deliver(dm) { return P.meas ? rnd() < pMsg(dm) : true; }
+
+  // ---- seeded random numbers, so every run can be reproduced
+  var seedState = 1;
+  function setSeed(s) { seedState = (s >>> 0) || 1; }
+  function rnd() { seedState |= 0; seedState = seedState + 0x6D2B79F5 | 0; var t = Math.imul(seedState ^ seedState >>> 15, 1 | seedState); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }
+
+  var speedMul = 1, curGeom = null, groups = [], ana = null, fied = null, inFF = false, lastAna = -1, coord = null, people = [], A = new Uint8Array(0), tasks = [], simT = 0, nextReq = 2, nextId = 1, running = true;
+  var logLines = [], S = null, lastG = null;
+  function freshStats() { return { ari: [], kdet: [], trials: 0, valid: 0, formed: 0, bad: 0, started: 0, done: 0, failed: 0, asked: 0, accepted: 0, sizes: [], swInst: [], sizeTarget: [], hops: [], gChecks: 0, gOk: 0, gAgree: 0, reqLost: 0, repLost: 0, assemble: [], lam2: [], big: [], degMean: [], degMax: [], comps: [], lastSample: -1 }; }
+
+  function spawn() { var r = ARENA * 0.96 * Math.sqrt(rnd()), t = rnd() * 2 * Math.PI; return { x: r * Math.cos(t), y: r * Math.sin(t), a: rnd() * 2 * Math.PI, s: 0, st: 'free', task: null, sx: 0, sy: 0, ans: 0, hop: 0 }; }
+  // every person holds P.spp different skills (a skill set, like the 8-bit mask on the hardware); p.s = first skill, used for the colour
+  function assignSkills(p) { var pool = [], m = [], n = Math.min(P.spp, P.K), i; for (i = 0; i < P.K; i++) pool.push(i); while (m.length < n) m.push(pool.splice(Math.floor(rnd() * pool.length), 1)[0]); m.sort(function (a, b) { return a - b; }); p.m = m; p.s = m[0]; }
+  function hasSk(p, k) { return p.m.indexOf(k) >= 0; }
+  function anySk(p, sk) { return sk.some(function (k) { return hasSk(p, k); }); }
+  function skStr(p) { return p.m.map(function (k) { return SK[k]; }).join(''); }
+  function build() {
+    people = []; groups = [];
+    var GS = [1, 1, 2, 2, 3, 3, 4, 5, 6];
+    while (people.length < P.N) {
+      var gsz = Math.min(GS[Math.floor(rnd() * GS.length)], P.N - people.length), c0 = spawn(), gi = groups.length; c0.x *= 0.83; c0.y *= 0.83;   // group centres stay clear of the boundary
+     
+      groups.push({ x: c0.x, y: c0.y, a: rnd() * 6.28 });
+      for (var m2 = 0; m2 < gsz; m2++) {
+        var p = spawn(), tries = 0, okp = false;
+        while (!okp && tries++ < 30) {
+          var rr = (P.spread / P.arena) * Math.sqrt(rnd()), th = rnd() * 6.28; p.ox = rr * Math.cos(th); p.oy = rr * Math.sin(th); okp = true;
+          for (var q9 = people.length - 1; q9 >= 0 && people[q9].g === gi; q9--) if (Math.hypot(people[q9].ox - p.ox, people[q9].oy - p.oy) < P.space / P.arena) okp = false;
+        } p.g = gi; p.x = c0.x + p.ox; p.y = c0.y + p.oy;
+        var dq = Math.hypot(p.x, p.y); if (dq > ARENA) { p.x *= ARENA / dq; p.y *= ARENA / dq; }
+        assignSkills(p); people.push(p);
+      }
+    }
+    A = new Uint8Array(P.N * P.N); coord = { x: 0, y: 0, a: rnd() * 6.28, order: null }; tasks = []; simT = 0; nextReq = 2; nextId = 1; separate(40); logLines = []; S = freshStats(); ana = null; fied = null; lastAna = -1;
+  }
+  function log(msg) { logLines.push('t=' + simT.toFixed(0).padStart(3) + 's ' + msg); if (logLines.length > 60) logLines.shift(); }
+
+  // smooth steering: the nearer something gets to the edge (r1), the harder its heading is turned back towards the centre (cx, cy),
+  // starting from r0, so it curves away early instead of running into the border
+  function steer(o, cx, cy, r0, r1, dt) {
+    var dx = o.x - cx, dy = o.y - cy, r = Math.hypot(dx, dy); if (r <= r0) return;
+    var sv = Math.min(1, (r - r0) / Math.max(1e-6, r1 - r0)), ai = Math.atan2(-dy, -dx), ar = Math.atan2(dy, dx), TWO = 2 * Math.PI;
+    function wr(a) { while (a > Math.PI) a -= TWO; while (a < -Math.PI) a += TWO; return a; }
+    var t1 = ar + Math.PI / 2, t2 = ar - Math.PI / 2, at = Math.abs(wr(t1 - o.a)) <= Math.abs(wr(t2 - o.a)) ? t1 : t2;   // along the wall, whichever way it already heads
+    var wi = 0.25 + 0.75 * sv * sv, want = Math.atan2(Math.sin(at) + wi * Math.sin(ai), Math.cos(at) + wi * Math.cos(ai));
+    o.a += wr(want - o.a) * Math.min(1, 4 * sv * dt);   // near the wall the heading turns to run alongside it, and inwards the closer it gets
+  }
+  // free people walk AROUND the beacon, not through it: inside a ring they turn outward, near the ring they turn along it
+  function orbit(o, dir, kr, kr1, dt) {
+    var r = Math.hypot(o.x, o.y); if (r >= kr1 || r < 1e-6) return;
+    var f = Math.max(0, Math.min(1, (r - kr) / (kr1 - kr))), want = Math.atan2(o.y, o.x) + dir * (Math.PI / 2) * f, diff = want - o.a;
+    while (diff > Math.PI) diff -= 2 * Math.PI; while (diff < -Math.PI) diff += 2 * Math.PI;
+    o.a += diff * Math.min(1, 5 * dt);
+  }
+  function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+
+  // ---- one simulation step
+  function step(dt) {
+    var N = people.length, i, j, p, q;
+    simT += dt;
+    // current links (0 or 1) from the positions at the start of the step
+    for (i = 0; i < N; i++) for (j = i + 1; j < N; j++) {
+      var inr = Math.hypot(people[i].x - people[j].x, people[i].y - people[j].y) <= P.R / P.arena ? 1 : 0;
+      A[i * N + j] = inr; A[j * N + i] = inr;
+    }
+    // working groups are fully connected by definition
+    tasks.forEach(function (t) {
+      if (t.phase !== 'working') return;
+      for (var a = 0; a < t.members.length; a++) for (var b = a + 1; b < t.members.length; b++) { var u = t.members[a], v = t.members[b]; A[u * N + v] = 1; A[v * N + u] = 1; }
+    });
+    // social groups: each centre walks; members follow it
+    var live = {}; people.forEach(function (p) { if (p.st === 'free' || p.st === 'asked') live[p.g] = true; });   // only groups that are really walking
+    groups.forEach(function (gr, gi) {
+      gr.a += (rnd() - 0.5) * 4 * dt; gr.x += Math.cos(gr.a) * P.speed / P.arena * dt; gr.y += Math.sin(gr.a) * P.speed / P.arena * dt;
+      var edge = P.fixed ? 0.95 - P.spread / P.arena - 0.04 : Math.max(0.3, 0.95 - P.spread / P.arena); steer(gr, 0, 0, edge - 0.14, edge, dt);
+      if (P.fixed) {   // beacon view: a walking group only reacts to its own members and walks AROUND the beacon, never through it
+        if (gr.orb === undefined) gr.orb = rnd() < 0.5 ? 1 : -1;
+        var tr0 = 0; tasks.forEach(function (tk0) { if (tk0.phase === 'working') tr0 = Math.max(tr0, tk0.rad); }); var gk = Math.max((4.1 + 0.6 * P.spread) / P.arena, tr0 + (P.spread + 0.4) / P.arena);   // keep clear of the beacon and of its working circle
+        orbit(gr, gr.orb, gk, gk + 2.2 / P.arena, dt);
+        var gdist = Math.hypot(gr.x, gr.y); if (gdist < gk && gdist > 1e-9) { var gpush = Math.min(gk - gdist, 1.5 / P.arena * dt); gr.x *= (gdist + gpush) / gdist; gr.y *= (gdist + gpush) / gdist; }
+      } var gd = Math.hypot(gr.x, gr.y); if (gd > edge + 0.03) { gr.x *= (edge + 0.03) / gd; gr.y *= (edge + 0.03) / gd; }
+      // curve around other groups that are close: gently turn away from them (only groups that have people)
+      if (live[gi]) for (var gj = 0; gj < groups.length; gj++) {
+        if (gj === gi || !live[gj]) continue;
+        var o2 = groups[gj], gx = gr.x - o2.x, gy = gr.y - o2.y, gdd = Math.hypot(gx, gy), r0 = (1.2 * P.spread + 2) / P.arena;
+        if (gdd < r0 && gdd > 1e-6) { var df2 = Math.atan2(gy, gx) - gr.a; while (df2 > Math.PI) df2 -= 2 * Math.PI; while (df2 < -Math.PI) df2 += 2 * Math.PI; gr.a += df2 * Math.min(1, 2.5 * ((r0 - gdd) / r0) * dt); }
+      }
+    });
+    tasks.forEach(function (t) { if (t.phase === 'working') ringStep(t, dt); });
+    // movement
+    for (i = 0; i < N; i++) {
+      p = people[i];
+      if (p.st === 'working') {   // attached to the dotted ring: free to slide round it; ringStep() decides how, from who else is there
+        var tk0 = p.task; p.r += (tk0.ringR - p.r) * Math.min(1, 5 * dt);
+        p.x = tk0.x + p.r * Math.cos(p.th); p.y = tk0.y + p.r * Math.sin(p.th);
+        continue;
+      }
+      if (p.st === 'going') {   // called people leave their group and walk straight at the ring (the nearest point of it), steering round outsiders
+        var ga = Math.atan2(p.y - p.task.y, p.x - p.task.x), gx2 = p.task.x + p.task.ringR * Math.cos(ga), gy2 = p.task.y + p.task.ringR * Math.sin(ga);
+        var dx = gx2 - p.x, dy = gy2 - p.y, d = Math.hypot(dx, dy), m = slotSpeed() * dt, dc = Math.hypot(p.task.x - p.x, p.task.y - p.y);
+        if (dc <= p.task.ringR + 0.25 / P.arena || d < 1e-6) { p.st = 'working'; p.th = ga + (rnd() - 0.5) * 0.04; p.r = dc; }   // arrived the moment they touch the ring; the others slide along to make room
+        else {
+          var vx = dx / d, vy = dy / d, ra = 1.8 / P.arena;
+          for (j = 0; j < N; j++) { if (j === i) continue; var o = people[j]; if ((o.st === 'going' || o.st === 'working') && o.task === p.task) continue; var ox = p.x - o.x, oy = p.y - o.y, od = Math.hypot(ox, oy); if (od < ra && od > 1e-9) { var w = (ra - od) / ra * 1.6; vx += ox / od * w; vy += oy / od * w; } }
+          var vl = Math.hypot(vx, vy) || 1; p.x += vx / vl * Math.min(m, d); p.y += vy / vl * Math.min(m, d);
+        }
+        continue;
+      }
+      var gr = groups[p.g], fw = P.follow / 100, tx = gr.x + p.ox, ty = gr.y + p.oy, ex = tx - p.x, ey = ty - p.y, dl = Math.hypot(ex, ey), cap = Math.max(1.6 * P.speed, 0.4) / P.arena * dt * fw;
+      if (dl > 1e-9 && fw > 0) { var mv = Math.min(dl, cap); p.x += ex / dl * mv; p.y += ey / dl * mv; }
+      if (fw < 1) {   // the less a person follows the group, the more they walk their own way (own heading, kept inside the area)
+        if (p.fa === undefined) p.fa = rnd() * 6.28;
+        p.fa += (rnd() - 0.5) * 3 * dt; var wo = { x: p.x, y: p.y, a: p.fa }; steer(wo, 0, 0, ARENA * 0.7, ARENA * 0.92, dt); if (P.fixed) { if (p.orb === undefined) p.orb = rnd() < 0.5 ? 1 : -1; orbit(wo, p.orb, (P.arrive + 1.2) / P.arena, (P.arrive + 3.7) / P.arena, dt); } p.fa = wo.a;
+        p.x += Math.cos(p.fa) * 0.8 * P.speed / P.arena * dt * (1 - fw); p.y += Math.sin(p.fa) * 0.8 * P.speed / P.arena * dt * (1 - fw);
+      }
+      p.x += (rnd() - 0.5) * 0.4 * P.speed / P.arena * dt; p.y += (rnd() - 0.5) * 0.4 * P.speed / P.arena * dt;
+      tasks.forEach(function (tk) { if (tk.phase !== 'working') return; var qx = p.x - tk.x, qy = p.y - tk.y, qd = Math.hypot(qx, qy), ql = tk.rad + 0.3 / P.arena; if (qd < ql && qd > 1e-9) { var qp = Math.min(ql - qd, 2.2 / P.arena * dt); p.x += qx / qd * qp; p.y += qy / qd * qp; } });   // a walking person never wanders into somebody else's working circle
+      var dd = Math.hypot(p.x, p.y); if (dd > ARENA) { p.x *= ARENA / dd; p.y *= ARENA / dd; }
+      if (P.fixed) { var kmin = (P.arrive + 0.8) / P.arena; if (dd < kmin && dd > 1e-9) { var pushD = Math.min(kmin - dd, 1.5 / P.arena * dt); p.x *= (dd + pushD) / dd; p.y *= (dd + pushD) / dd; } }   // nobody walks across the beacon itself
+    }
+    // seamless avoidance: look ahead, step to the side early and gently (low-passed), so people curve round each other instead of bumping
+    var Ra = 2.4 / P.arena;
+    for (i = 0; i < N; i++) {
+      p = people[i]; if (settledP(p)) continue;
+      var hx = p.x - (p.lx === undefined ? p.x : p.lx), hy = p.y - (p.ly === undefined ? p.y : p.ly), hl = Math.hypot(hx, hy), tvx = 0, tvy = 0;
+      for (j = 0; j < N; j++) {
+        if (j === i) continue; q = people[j];
+        var rx = q.x - p.x, ry = q.y - p.y, rd = Math.hypot(rx, ry); if (rd >= Ra || rd < 1e-9) continue;
+        var wgt = (1 - rd / Ra) * (1 - rd / Ra), ux2 = -rx / rd, uy2 = -ry / rd;
+        tvx += wgt * 0.6 * ux2; tvy += wgt * 0.6 * uy2;
+        if (hl > 1e-9 && (hx * rx + hy * ry) > 0) { var cr = hx * ry - hy * rx, sg = cr > 0 ? -1 : 1; tvx += wgt * 0.9 * sg * (-hy / hl); tvy += wgt * 0.9 * sg * (hx / hl); }   // someone ahead: sidestep away from the side they are on
+      }
+      p.avx = (p.avx || 0) + (tvx * 1.4 / P.arena - (p.avx || 0)) * Math.min(1, 4 * dt); p.avy = (p.avy || 0) + (tvy * 1.4 / P.arena - (p.avy || 0)) * Math.min(1, 4 * dt);
+      p.x += p.avx * dt; p.y += p.avy * dt;
+    }
+    people.forEach(function (pp) { pp.lx = pp.x; pp.ly = pp.y; });
+    separate(2);
+    people.forEach(function (p) { if (p.st === 'working' && p.task) { var ex = p.x - p.task.x, ey = p.y - p.task.y, ed = Math.hypot(ex, ey), lm = p.task.rad * 0.88; if (ed > lm) { p.x = p.task.x + ex / ed * lm; p.y = p.task.y + ey / ed * lm; } } });
+    // tasks
+    for (var k = tasks.length - 1; k >= 0; k--) {
+      var t = tasks[k];
+      if (t.phase === 'call' && simT >= t.tDecide) decide(t);
+      else if (t.phase === 'working') {
+        if (!t.arrived && t.members.every(function (ix) { return people[ix].st === 'working'; })) { t.arrived = true; t.endAt = simT + P.dur; S.assemble.push(simT - t.tForm); }
+        trackLeader(t);
+        if (t.arrived && simT >= t.endAt) release(t, k);
+      }
+    }
+    var aslot = Math.floor(simT / (inFF ? 5 : 1)); if (aslot !== lastAna) { lastAna = aslot; analyse(); }
+    var slot = Math.floor(simT / 5);
+    if (slot !== S.lastSample) { S.lastSample = slot; var gmx = graphMetrics(); S.degMean.push(gmx.deg.mean); S.degMax.push(gmx.deg.max); S.comps.push(gmx.comps);
+      var bigN = ana && ana.comps.length ? Math.max.apply(null, ana.comps.map(function (cc) { return cc.length; })) : 0; S.big.push(bigN);
+      if (ana && ana.ari !== undefined) { S.ari.push(ana.ari); S.kdet.push(ana.kdet); }
+      var li = ana ? ana.info.filter(function (o) { return o.n === bigN && o.lam !== null; })[0] : null; if (li) S.lam2.push(li.lam); }
+    // the coordinator walks in the arena like anyone else, but has no links and is not counted in the graph;
+    // when she has an order she walks to the key location and places the beacon there
+    var c = coord, cs = P.cspeed / P.arena * dt;
+    if (c.order) {
+      var ddx = c.order.x - c.x, ddy = c.order.y - c.y, dc = Math.hypot(ddx, ddy);
+      if (dc <= cs) { c.x = c.order.x; c.y = c.order.y; var od = c.order; c.order = null; newTask(od.skills, od.x, od.y); }
+      else { c.x += ddx / dc * cs; c.y += ddy / dc * cs; }
+    } else if (!P.fixed) {
+      c.a += (rnd() - 0.5) * 6 * dt; c.x += Math.cos(c.a) * P.speed / P.arena * dt; c.y += Math.sin(c.a) * P.speed / P.arena * dt;
+      steer(c, 0, 0, 0.6, 0.93, dt);
+      var cd = Math.hypot(c.x, c.y);
+      if (cd > 0.96) { c.x *= 0.96 / cd; c.y *= 0.96 / cd; }
+    }
+    if (P.auto && simT >= nextReq && !coord.order && activeCount() < P.maxG) {
+      var sk = []; var pool = []; for (i = 0; i < P.K; i++) pool.push(i);
+      var want = Math.min(P.K, P.tmn + (P.tmx > P.tmn ? Math.floor(rnd() * (P.tmx - P.tmn + 1)) : 0));
+      while (sk.length < want) sk.push(pool.splice(Math.floor(rnd() * pool.length), 1)[0]);
+      sk.sort(); order(sk); nextReq = simT + P.interval;
+    }
+  }
+  function pickSite() {
+    var x = 0, y = 0, ok = false, tries = 0;
+    if (P.fixed) return { x: 0, y: 0 };
+    while (!ok && tries++ < 30) {
+      var r = 0.7 * Math.sqrt(rnd()), th = rnd() * 2 * Math.PI; x = r * Math.cos(th); y = r * Math.sin(th); ok = true;
+      for (var q = 0; q < tasks.length; q++) if (Math.hypot(tasks[q].x - x, tasks[q].y - y) < 0.5) ok = false;
+    }
+    return { x: x, y: y };
+  }
+  function order(skills) { var site = pickSite(); coord.order = { skills: skills, x: site.x, y: site.y }; }
+  function activeCount() { return tasks.length + (coord && coord.order ? 1 : 0); }
+
+  // an accepted profile travels back to the beacon along the same relay path, each hop sent in 3 copies
+  function replyOk(t, i) {
+    var v = i;
+    while (v >= 0) {
+      var u = t.par[v], d = u < 0 ? Math.hypot(people[v].x - t.x, people[v].y - t.y) : dist(people[v], people[u]);
+      if (!deliver(d * P.arena)) return false;
+      v = u;
+    }
+    return true;
+  }
+  function newTask(skills, x, y) {
+    var t = { id: nextId++, x: x, y: y, skills: skills, phase: 'call', tDecide: simT + CALL, endAt: 0, asked: [], acc: [], dec: [], members: [], leader: -1, swInst: 0, lastInst: -1, target: skills.length * P.perSkill, lost: [] };
+    // the beacon reaches free people inside its radius directly (hop 0); each person who got it passes it on along current links,
+    // up to P.hops further hops (10 = no limit). Only people with a requested skill are asked; others just relay.
+    var Nn = people.length, hop = new Int16Array(Nn).fill(-1), queue = [], maxH = P.hops >= 10 ? 1e9 : P.hops;
+    t.relay = []; t.hop = hop; var par = new Int16Array(Nn).fill(-2); t.par = par;
+    for (var i = 0; i < Nn; i++) if (people[i].st === 'free' && Math.hypot(people[i].x - x, people[i].y - y) <= P.BR / P.arena) { if (deliver(Math.hypot(people[i].x - x, people[i].y - y) * P.arena)) { hop[i] = 0; par[i] = -1; queue.push(i); } else S.reqLost++; }
+    for (var qh = 0; qh < queue.length; qh++) {
+      var u = queue[qh]; if (hop[u] >= maxH) continue;
+      for (var v = 0; v < Nn; v++) if (A[u * Nn + v] === 1 && hop[v] < 0 && people[v].st === 'free') { if (deliver(dist(people[u], people[v]) * P.arena)) { hop[v] = hop[u] + 1; par[v] = u; queue.push(v); t.relay.push([u, v]); } else S.reqLost++; }
+    }
+    // ground truth for the trial: everyone free inside the beacon range who holds a requested skill decides now whether they would accept,
+    // whether or not the radio later delivers the request or the reply (so a lost message counts against the beacon)
+    var wd = {}; t.pot = [];
+    for (i = 0; i < Nn; i++) if (people[i].st === 'free' && anySk(people[i], skills) && Math.hypot(people[i].x - x, people[i].y - y) <= P.BR / P.arena) { wd[i] = rnd() < P.pA ? 1 : -1; if (wd[i] > 0) t.pot.push(i); }
+    for (i = 0; i < Nn; i++) {
+      var p = people[i];
+      if (hop[i] < 0 || !anySk(p, skills)) continue;
+      t.asked.push(i); p.st = 'asked'; p.task = t; p.ans = wd[i] !== undefined ? wd[i] : (rnd() < P.pA ? 1 : -1);
+      if (p.ans > 0) { if (replyOk(t, i)) t.acc.push(i); else { t.lost.push(i); S.repLost++; } } else t.dec.push(i);
+    }
+    if (P.perSkill >= 6) t.target = Math.max(1, t.asked.length);
+    S.started++; S.asked += t.asked.length; S.accepted += t.acc.length + t.lost.length;
+    tasks.push(t);
+    log('Task ' + t.id + ': coordinator places beacon, calls ' + skills.map(function (s) { return SK[s]; }).join('+') + '; ' + t.asked.length + ' asked (' + t.asked.filter(function (i) { return t.hop[i] > 0; }).length + ' via relays), ' + t.acc.length + ' accept' + (t.lost.length ? ', ' + t.lost.length + ' accepted but the reply was lost' : ''));
+  }
+
+  // connectivity towards people OUTSIDE the group: number of links (0/1)
+  function outsideNow(i, memberSet) { var N = people.length, c = 0; for (var j = 0; j < N; j++) if (j !== i && !memberSet[j] && A[i * N + j]) c++; return c; }
+  function bestBy(members, f) { var best = -1, bv = -1e9; members.forEach(function (i) { var v = f(i); if (v > bv + 1e-9 || (Math.abs(v - bv) <= 1e-9 && i < best)) { bv = v; best = i; } }); return best; }
+
+  // THE beacon group rule, same as group_logic.h (gl_form): ids 1..10, skills = bit masks (A..G = bits 0..6)
+  function groupRule(req, skills, acceptedMask) {
+    var g = { size: 0, leader: 255, members: 0, unionMask: 0, covers: 0 }, best = 0, i, c;
+    for (i = 0; i < 10; i++) {
+      if (!(acceptedMask & (1 << i))) continue;
+      if ((skills[i] & req) === 0) continue;
+      g.size++; g.members |= (1 << i); g.unionMask |= skills[i];
+      c = 0; for (var b = 0; b < 8; b++) if ((skills[i] & req) & (1 << b)) c++;
+      if (c > best) { best = c; g.leader = i + 1; }
+    }
+    g.covers = (g.size >= 1 && (g.unionMask & req) === req) ? 1 : 0;
+    return g;
+  }
+  function decide(t) {
+    var N = people.length, chosen = [], i;
+    // per requested skill: the accepting people closest to the beacon, up to the limit
+    t.skills.forEach(function (s) {
+      var c = t.acc.filter(function (idx) { return hasSk(people[idx], s); });
+      c.sort(function (a, b) { return (t.hop[a] - t.hop[b]) || (Math.hypot(people[a].x - t.x, people[a].y - t.y) - Math.hypot(people[b].x - t.x, people[b].y - t.y)); });
+      chosen = chosen.concat(P.perSkill >= 6 ? c : c.slice(0, P.perSkill));
+    });
+    chosen = chosen.filter(function (v, i2) { return chosen.indexOf(v) === i2; });   // someone holding two requested skills is only counted once
+    var everyone = t.pot, validExists = t.skills.every(function (s) { return everyone.some(function (idx) { return hasSk(people[idx], s); }); });
+    var covered = t.skills.every(function (s) { return chosen.some(function (idx) { return hasSk(people[idx], s); }); });
+    if (covered) validExists = true;   // a group that was formed from relayed people is valid even if they were outside the beacon range
+    var minG = P.fixed ? 1 : 2, plain = covered && chosen.length >= minG, cand = chosen, ok = plain;
+    t.asked.forEach(function (idx) { var p = people[idx]; p.st = 'free'; p.task = null; p.ans = 0; });
+    if (P.gnn) {
+      var gv = gnnCheck(t, cand); ok = gv.ok; lastG = gv; S.gChecks++; if (gv.ok) S.gOk++; if (gv.ok === plain) S.gAgree++;
+    }
+    if (P.fixed && people.length <= 10) {   // record every decision with the shared rule, to compare the simulator's own outcome with it
+      var rq2 = 0, sk2 = [], q2, am2 = 0; t.skills.forEach(function (s0) { rq2 |= 1 << s0; });
+      for (q2 = 0; q2 < 10; q2++) { var mm = 0; if (people[q2]) people[q2].m.forEach(function (s0) { mm |= 1 << s0; }); sk2.push(mm); }
+      t.acc.forEach(function (idx) { am2 |= 1 << idx; });
+      var gr2 = groupRule(rq2, sk2, am2);
+      (window.__ruleLog = window.__ruleLog || []).push({ req: rq2, acc: am2, sk: sk2, simOk: ok ? 1 : 0, ruleOk: gr2.covers, ruleLeader: gr2.leader, ruleSize: gr2.size });
+    }
+    S.trials++; if (validExists) S.valid++; if (ok && validExists) S.formed++; if (ok && !covered) S.bad++;
+    if (!ok) {
+      S.failed++;
+      var why = t.skills.filter(function (s0) { return !chosen.some(function (ix) { return hasSk(people[ix], s0); }); }).map(function (s0) {
+        var held = t.asked.filter(function (ix) { return hasSk(people[ix], s0); }), dec = held.filter(function (ix) { return t.dec.indexOf(ix) >= 0; }).length, lost = held.filter(function (ix) { return t.lost.indexOf(ix) >= 0; }).length;
+        return SK[s0] + ': ' + held.length + ' holder(s) asked, ' + dec + ' declined' + (lost ? ', ' + lost + ' reply lost' : '');
+      });
+      log('Task ' + t.id + ' failed: ' + (validExists ? 'a valid group existed (message lost)' : 'no valid group possible, nobody who accepted holds') + ' [' + why.join('; ') + ']; beacon removed');
+      tasks.splice(tasks.indexOf(t), 1); return;
+    }
+    var set = {}; chosen.forEach(function (idx) { set[idx] = true; });
+    t.members = chosen;
+    // leader: the member with the most links (0/1) to people OUTSIDE the group; then locked
+    t.leader = bestBy(chosen, function (idx) { return outsideNow(idx, set); });
+    if (P.fixed && people.length <= 10) {   // beacon view: the leader rule of the firmware (most requested skills covered, tie = lowest id)
+      var rq = 0, sk10 = [], q; t.skills.forEach(function (s0) { rq |= 1 << s0; });
+      for (q = 0; q < 10; q++) { var m0 = 0; if (people[q]) people[q].m.forEach(function (s0) { m0 |= 1 << s0; }); sk10.push(m0); }
+      var am = 0; chosen.forEach(function (idx) { am |= 1 << idx; });
+      var gr = groupRule(rq, sk10, am); t.leader = gr.leader - 1; t.rule = gr;
+    }
+    t.lastInst = t.leader;
+    t.set = set; t.phase = 'working'; t.endAt = 1e12; t.arrived = false; t.tForm = simT;
+    var m = chosen.length;
+    t.rad = Math.max(P.arrive / 0.8, P.fixed ? 0.9 * Math.sqrt(m) + 1.2 : 1.75 * Math.sqrt(m) + 1.25) / P.arena;
+    t.m = m; t.ringR = 0.8 * t.rad;   // members attach to the dotted ring and share it fluidly (ringStep)
+    chosen.forEach(function (idx) { var p = people[idx]; p.st = 'going'; p.task = t; });
+    log('Task ' + t.id + ': group of ' + m + ' formed, leader ' + t.leader + ' (' + skStr(people[t.leader]) + ') locked, beacon removed');
+  }
+  // fluid sharing of the dotted ring: every member (and everybody about to arrive) counts; each one slides along the ring towards the
+  // middle of the gap between the neighbours on either side, so the people already there make room as others come in, with no fixed places
+  function ringStep(t, dt) {
+    var items = [], TWO = 2 * Math.PI;
+    t.members.forEach(function (idx) {
+      var p = people[idx];
+      if (p.st === 'working') items.push({ p: p, th: ((p.th % TWO) + TWO) % TWO, mv: true });
+      else if (p.st === 'going' && Math.hypot(p.x - t.x, p.y - t.y) <= t.ringR + 2.0 / P.arena) items.push({ p: p, th: (Math.atan2(p.y - t.y, p.x - t.x) + TWO) % TWO, mv: false });
+    });
+    var n = items.length; if (n < 2) return;
+    items.sort(function (a, b) { return a.th - b.th; });
+    var maxStep = slotSpeed() * 0.8 * dt / t.ringR, dth = [];
+    for (var k = 0; k < n; k++) {
+      var it = items[k], pv = items[(k + n - 1) % n], nx = items[(k + 1) % n];
+      var gp = ((it.th - pv.th) % TWO + TWO) % TWO, gn = ((nx.th - it.th) % TWO + TWO) % TWO;
+      if (n === 2) { gp = ((it.th - pv.th) % TWO + TWO) % TWO || 1e-3; gn = TWO - gp; }
+      var d = 0.5 * (gn - gp) * Math.min(1, 2.5 * dt); d = Math.max(-maxStep, Math.min(maxStep, d));
+      dth.push(it.mv ? d : 0);
+    }
+    for (k = 0; k < n; k++) if (items[k].mv) items[k].p.th += dth[k];
+  }
+  function trackLeader(t) {
+    if (simT - (t.lastTrack || 0) < 0.25) return;
+    t.lastTrack = simT;
+    var mi = bestBy(t.members, function (idx) { return outsideNow(idx, t.set); });
+    if (mi !== t.lastInst) { t.swInst++; t.lastInst = mi; }
+  }
+  // people take up room: nobody stands closer than the personal space; people already at their work slot do not move aside
+  function settledP(q) { return q.st === 'working'; }   // working members are moved by ringStep only
+  function separate(iters) {
+    var N = people.length, dmin = P.space / P.arena, it, i, j;
+    for (it = 0; it < iters; it++) {
+      for (i = 0; i < N; i++) for (j = i + 1; j < N; j++) {
+        var a = people[i], b = people[j], fa = settledP(a), fb = settledP(b);
+        if (fa && fb) continue;
+        if (a.task && a.task === b.task && (a.st === 'going' || b.st === 'going')) continue;   // someone joining the ring is let in; the ones standing there shift along
+        var dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+        if (d >= dmin) continue;
+        if (d < 1e-9) { var ang = rnd() * 6.28; dx = Math.cos(ang); dy = Math.sin(ang); d = 1; }
+        var push = (dmin - d), ux = dx / d, uy = dy / d, wa = fa ? 0 : (fb ? 1 : 0.5), wb = fb ? 0 : (fa ? 1 : 0.5);
+        a.x -= ux * push * wa; a.y -= uy * push * wa; b.x += ux * push * wb; b.y += uy * push * wb;
+      }
+    }
+    for (i = 0; i < N; i++) { var q = people[i], dd = Math.hypot(q.x, q.y); if (dd > ARENA) { q.x *= ARENA / dd; q.y *= ARENA / dd; } }
+  }
+  function goAlone(idx) { var p = people[idx]; groups.push({ x: p.x, y: p.y, a: rnd() * 6.28 }); p.g = groups.length - 1; p.ox = 0; p.oy = 0; }
+  function newGroupFrom(list) {
+    var cx = 0, cy = 0; list.forEach(function (i) { cx += people[i].x; cy += people[i].y; }); cx /= list.length; cy /= list.length;
+    groups.push({ x: cx, y: cy, a: rnd() * 6.28 }); var gi = groups.length - 1;
+    // after the task nobody has to keep the ring: the members become an ordinary loose walking group (sunflower-style spots, random turn),
+    // each taking the spot on their own side so they close up without crossing
+    var rot = rnd() * 6.28, spots = [], q;
+    for (q = 0; q < list.length; q++) { var rq = 0.85 * (P.space / 1.2) * Math.sqrt(q + 1) / P.arena, aq = q * 2.39996 + rot; spots.push({ x: rq * Math.cos(aq), y: rq * Math.sin(aq), a: Math.atan2(Math.sin(aq), Math.cos(aq)) }); }
+    var ord = list.slice().sort(function (a, b) { return Math.atan2(people[a].y - cy, people[a].x - cx) - Math.atan2(people[b].y - cy, people[b].x - cx); });
+    spots.sort(function (a, b) { return a.a - b.a; });
+    ord.forEach(function (i, k) { var p = people[i]; p.g = gi; p.ox = spots[k].x; p.oy = spots[k].y; });
+  }
+  function release(t, k) {
+    var stay = [];
+    t.members.forEach(function (idx) { var p = people[idx]; p.st = 'free'; p.task = null; stay.push(idx); });
+    if (stay.length >= 2) newGroupFrom(stay); else if (stay.length === 1) goAlone(stay[0]);   // the beacon-made group becomes a new walking group
+    S.done++; S.sizes.push(t.members.length); S.sizeTarget.push(t.target); S.swInst.push(t.swInst); t.members.forEach(function (idx) { S.hops.push(t.hop[idx]); });
+    log('Task ' + t.id + ' finished (leader stayed ' + t.leader + '; re-picked it would have switched ' + t.swInst + ' times); the ' + stay.length + ' members now walk together as a new group');
+    tasks.splice(k, 1);
+  }
+
+
+
+  // ---- spectral analysis of the linked groups: Laplacian L = D - A, second-smallest eigenvalue and its eigenvector (Fiedler)
+  function jacobi(a, n) {
+    var v = new Float64Array(n * n), i, p, q, k;
+    for (i = 0; i < n; i++) v[i * n + i] = 1;
+    for (var sweep = 0; sweep < 60; sweep++) {
+      var off = 0; for (p = 0; p < n - 1; p++) for (q = p + 1; q < n; q++) off += a[p * n + q] * a[p * n + q];
+      if (off < 1e-18) break;
+      for (p = 0; p < n - 1; p++) for (q = p + 1; q < n; q++) {
+        var apq = a[p * n + q]; if (Math.abs(apq) < 1e-14) continue;
+        var th = (a[q * n + q] - a[p * n + p]) / (2 * apq), t = (th >= 0 ? 1 : -1) / (Math.abs(th) + Math.sqrt(th * th + 1)), c = 1 / Math.sqrt(t * t + 1), sn = t * c;
+        for (k = 0; k < n; k++) { var akp = a[k * n + p], akq = a[k * n + q]; a[k * n + p] = c * akp - sn * akq; a[k * n + q] = sn * akp + c * akq; }
+        for (k = 0; k < n; k++) { var apk = a[p * n + k], aqk = a[q * n + k]; a[p * n + k] = c * apk - sn * aqk; a[q * n + k] = sn * apk + c * aqk; }
+        for (k = 0; k < n; k++) { var vkp = v[k * n + p], vkq = v[k * n + q]; v[k * n + p] = c * vkp - sn * vkq; v[k * n + q] = sn * vkp + c * vkq; }
+      }
+    }
+    var idx = []; for (i = 0; i < n; i++) idx.push(i);
+    idx.sort(function (x, y) { return a[x * n + x] - a[y * n + y]; });
+    return { vals: idx.map(function (j) { return a[j * n + j]; }), vecs: idx.map(function (j) { var col = []; for (var r = 0; r < n; r++) col.push(v[r * n + j]); return col; }) };
+  }
+  var SPEC_TAU = 0.5;   // chosen from a sweep over 20 seeds (agreement with the walking groups: 0.65 with no splitting, 0.69 at 0.5)
+  function analyse() {
+    var N = people.length, seen = new Int16Array(N).fill(-1), comps = [], info = [], i, j;
+    fied = new Float32Array(N); var side = new Int8Array(N), halo = new Int8Array(N);
+    for (i = 0; i < N; i++) {
+      if (seen[i] >= 0) continue;
+      var id = comps.length, st = [i], list = []; seen[i] = id;
+      while (st.length) { var u = st.pop(); list.push(u); for (j = 0; j < N; j++) if (A[u * N + j] && seen[j] < 0) { seen[j] = id; st.push(j); } }
+      list.sort(function (a, b) { return a - b; }); comps.push(list);
+    }
+    comps.forEach(function (list) {
+      var n = list.length; if (n < 3) return;
+      var o = { n: n, lam: null, nPos: 0, nNeg: 0, cut: 0, centre: list[0], ecc: 0 };
+      // best entry = person with the fewest hops to everyone in the group
+      var best = 1e9, a2, b2;
+      for (a2 = 0; a2 < n; a2++) {
+        var dd = new Int16Array(n).fill(-1), qq = [a2], mx = 0; dd[a2] = 0;
+        for (var h = 0; h < qq.length; h++) { var uu = qq[h]; for (b2 = 0; b2 < n; b2++) if (dd[b2] < 0 && A[list[uu] * N + list[b2]]) { dd[b2] = dd[uu] + 1; if (dd[b2] > mx) mx = dd[b2]; qq.push(b2); } }
+        if (mx < best) { best = mx; o.centre = list[a2]; }
+      }
+      o.ecc = best;
+      if (n <= 60) {
+        var Lm = new Float64Array(n * n);
+        for (a2 = 0; a2 < n; a2++) for (b2 = 0; b2 < n; b2++) if (a2 !== b2 && A[list[a2] * N + list[b2]]) { Lm[a2 * n + b2] = -1; Lm[a2 * n + a2] += 1; }
+        var e = jacobi(Lm, n), f = e.vecs[1].slice(), sg = 1;
+        for (a2 = 0; a2 < n; a2++) if (Math.abs(f[a2]) > 1e-9) { sg = f[a2] > 0 ? 1 : -1; break; }
+        o.lam = e.vals[1];
+        for (a2 = 0; a2 < n; a2++) { f[a2] *= sg; fied[list[a2]] = f[a2]; side[list[a2]] = f[a2] >= 0 ? 1 : -1; if (n >= 4) halo[list[a2]] = side[list[a2]]; if (f[a2] >= 0) o.nPos++; else o.nNeg++; }
+        for (a2 = 0; a2 < n; a2++) for (b2 = a2 + 1; b2 < n; b2++) if (A[list[a2] * N + list[b2]] && side[list[a2]] !== side[list[b2]]) o.cut++;
+      }
+      info.push(o);
+    });
+    // ---- spectral grouping of everybody: recursive bisection by the sign of the Fiedler vector, inside each linked component.
+    // A split is kept only if the cut is cheap: conductance = links cut / the smaller side's total degree < SPEC_TAU.
+    var det = new Int16Array(N).fill(-1), ng = 0;
+    function pieces(list) {   // connected pieces of the subgraph induced by list
+      var mark = {}, out = [], a3, st3, u3, v3, k3; list.forEach(function (x) { mark[x] = 1; });
+      list.forEach(function (x) { if (mark[x] !== 1) return; var pc = [], stk = [x]; mark[x] = 2; while (stk.length) { u3 = stk.pop(); pc.push(u3); for (k3 = 0; k3 < list.length; k3++) { v3 = list[k3]; if (mark[v3] === 1 && A[u3 * N + v3]) { mark[v3] = 2; stk.push(v3); } } } pc.sort(function (p1, p2) { return p1 - p2; }); out.push(pc); });
+      return out;
+    }
+    function assign(list) { list.forEach(function (x) { det[x] = ng; }); ng++; }
+    function partition(list) {
+      var n = list.length; if (n < 4 || n > 60) { assign(list); return; }
+      var Lm = new Float64Array(n * n), a3, b3, dg = new Float64Array(n);
+      for (a3 = 0; a3 < n; a3++) for (b3 = 0; b3 < n; b3++) if (a3 !== b3 && A[list[a3] * N + list[b3]]) { Lm[a3 * n + b3] = -1; Lm[a3 * n + a3] += 1; dg[a3] += 1; }
+      var e2 = jacobi(Lm, n), f2 = e2.vecs[1], sg2 = 1; for (a3 = 0; a3 < n; a3++) if (Math.abs(f2[a3]) > 1e-9) { sg2 = f2[a3] > 0 ? 1 : -1; break; }
+      var S1 = [], S2 = [], side2 = []; for (a3 = 0; a3 < n; a3++) { var pos2 = f2[a3] * sg2 >= 0; side2.push(pos2); (pos2 ? S1 : S2).push(list[a3]); }
+      if (!S1.length || !S2.length) { assign(list); return; }
+      var cut2 = 0, v1 = 0, v2 = 0; for (a3 = 0; a3 < n; a3++) { if (side2[a3]) v1 += dg[a3]; else v2 += dg[a3]; for (b3 = a3 + 1; b3 < n; b3++) if (A[list[a3] * N + list[b3]] && side2[a3] !== side2[b3]) cut2++; }
+      var phi = cut2 / Math.max(1, Math.min(v1, v2));
+      if (phi < SPEC_TAU) { pieces(S1).forEach(partition); pieces(S2).forEach(partition); } else assign(list);
+    }
+    comps.forEach(function (list) { partition(list); });
+    // colours: a group keeps the colour of the earlier group it overlaps most, so colours do not flicker from one update to the next
+    var prev = ana && ana.det && ana.det.length === N ? ana : null, gcol = new Int8Array(N).fill(-1), usedC = {}, order = [], gi2;
+    for (gi2 = 0; gi2 < ng; gi2++) order.push(gi2);
+    var sizes = new Int16Array(ng); for (i = 0; i < N; i++) sizes[det[i]]++;
+    order.sort(function (p1, p2) { return sizes[p2] - sizes[p1] || p1 - p2; });
+    order.forEach(function (gg) {
+      var cnt = {}, best2 = -1, bc = 0; if (prev) for (i = 0; i < N; i++) if (det[i] === gg) { var c0 = prev.gcol[i]; cnt[c0] = (cnt[c0] || 0) + 1; }
+      Object.keys(cnt).forEach(function (kk) { if (!usedC[kk] && cnt[kk] > bc) { bc = cnt[kk]; best2 = +kk; } });
+      if (best2 < 0) { best2 = 0; while (usedC[best2]) best2++; }
+      usedC[best2] = 1; for (i = 0; i < N; i++) if (det[i] === gg) gcol[i] = best2;
+    });
+    // agreement with the true walking groups (adjusted Rand index; 1 = identical, about 0 = no better than chance)
+    var tab = {}, rowS = {}, colS = {}, sumIJ = 0, sumA = 0, sumB = 0, n2 = N * (N - 1) / 2; function c2(x) { return x * (x - 1) / 2; }
+    for (i = 0; i < N; i++) { var kk2 = det[i] + '_' + people[i].g; tab[kk2] = (tab[kk2] || 0) + 1; rowS[det[i]] = (rowS[det[i]] || 0) + 1; colS[people[i].g] = (colS[people[i].g] || 0) + 1; }
+    Object.keys(tab).forEach(function (kk) { sumIJ += c2(tab[kk]); }); Object.keys(rowS).forEach(function (kk) { sumA += c2(rowS[kk]); }); Object.keys(colS).forEach(function (kk) { sumB += c2(colS[kk]); });
+    var expd = sumA * sumB / n2, mxx = 0.5 * (sumA + sumB), ari = (mxx - expd) === 0 ? 1 : (sumIJ - expd) / (mxx - expd);
+    ana = { comps: comps, info: info, side: side, halo: halo, det: det, ng: ng, gcol: gcol, ari: ari, kdet: ng, ktrue: Object.keys(colS).length };
+  }
+  function degOf(i) { var N = people.length, c = 0; for (var j = 0; j < N; j++) c += A[i * N + j]; return c; }
+
+  // ---- group check: one message-passing pass over the people who answered the call (A is only read)
+  function gnnCheck(t, cand) {
+    var N = people.length, m = cand.length, K = P.K, i, j, k, X = [], H = [], deg = [], tv = [];
+    for (k = 0; k < K; k++) tv.push(t.skills.indexOf(k) >= 0 ? 1 : 0);
+    for (i = 0; i < m; i++) { var row = []; for (k = 0; k < K; k++) row.push(hasSk(people[cand[i]], k) ? 1 : 0); X.push(row); }
+    for (i = 0; i < m; i++) {
+      var nb = [i]; for (j = 0; j < m; j++) if (j !== i && A[cand[i] * N + cand[j]] === 1) nb.push(j);
+      deg.push(nb.length - 1);
+      var h = []; for (k = 0; k < K; k++) { var sum = 0; nb.forEach(function (q) { sum += X[q][k]; }); h.push(sum / nb.length); }
+      H.push(h);
+    }
+    var have = [];
+    for (k = 0; k < K; k++) have.push(0);
+    for (i = 0; i < m; i++) for (k = 0; k < K; k++) have[k] += tv[k] * H[i][k];
+    var ok = m >= (P.fixed ? 1 : 2) && t.skills.every(function (s) { return have[s] > 0; });
+    var edges = 0; for (i = 0; i < m; i++) for (j = i + 1; j < m; j++) edges += A[cand[i] * N + cand[j]];
+    var seen = {}, comps = 0; cand.forEach(function (c0, a) { if (seen[a]) return; comps++; var st = [a]; seen[a] = 1; while (st.length) { var u = st.pop(); for (var v = 0; v < m; v++) if (!seen[v] && A[cand[u] * N + cand[v]] === 1) { seen[v] = 1; st.push(v); } } });
+    var txt = 'Task ' + t.id + ' asked for ' + t.skills.map(function (s) { return SK[s]; }).join('+') + '\n' +
+      m + ' people accepted. Links among them now: ' + edges + ', separate pieces: ' + comps + ' (they join up at the site).\n' +
+      t.skills.map(function (s) { return 'skill ' + SK[s] + ': score ' + have[s].toFixed(2) + (have[s] > 0 ? ' (present)' : ' (missing)'); }).join('\n') + '\n' +
+      'features per person: skills (one-hot) and degree; the verdict uses the skill columns only\n' + cand.map(function (c0) { return 'person ' + c0 + ' [' + skStr(people[c0]) + '] degree ' + degOf(c0); }).join('; ') + '\n' +
+      'verdict: ' + (ok ? 'the group can perform the task' : 'the group cannot perform the task');
+    log('Task ' + t.id + ': group check ' + (ok ? 'passed' : 'failed') + ' (A unchanged)');
+    return { ok: ok, comps: comps, txt: txt };
+  }
+  function graphMetrics() {
+    var N = people.length, i, j, d = [], e = 0, seen = new Uint8Array(N), comps = 0, big = 0, iso = 0;
+    for (i = 0; i < N; i++) { var c = 0; for (j = 0; j < N; j++) c += A[i * N + j]; d.push(c); e += c; }
+    e = e / 2;
+    for (i = 0; i < N; i++) { if (seen[i]) continue; comps++; var st = [i], sz = 0; seen[i] = 1; while (st.length) { var u = st.pop(); sz++; for (var v = 0; v < N; v++) if (!seen[v] && A[u * N + v]) { seen[v] = 1; st.push(v); } } if (sz > big) big = sz; if (sz === 1) iso++; }
+    return { deg: ms(d) || { min: 0, max: 0, mean: 0, std: 0 }, edges: e, comps: comps, big: big, iso: iso, N: N };
+  }
+  function renderGraph() {
+    var g = graphMetrics(), N = g.N;
+    $('gm').tBodies[0].innerHTML =
+      '<tr><td>People (nodes) / links (edges)</td><td>' + N + ' / ' + g.edges + '</td></tr>' +
+      '<tr><td>Degree now, min / max / mean / std</td><td>' + fm(g.deg) + '</td></tr>' +
+      '<tr><td>Components / largest / isolated people</td><td>' + g.comps + ' / ' + g.big + ' / ' + g.iso + '</td></tr>' +
+      '<tr><td>Over time (every 5 s): mean degree</td><td>' + fm(ms(S.degMean)) + '</td></tr>' +
+      '<tr><td>Over time: components</td><td>' + fm(ms(S.comps)) + '</td></tr>' +
+      '<tr><td>Over time: largest linked group (people)</td><td>' + fm(ms(S.big)) + '</td></tr>' +
+      '<tr><td>Over time: groups found by Fiedler splitting</td><td>' + fm(ms(S.kdet)) + '</td></tr>' +
+      '<tr><td>Over time: agreement with the walking groups (adjusted Rand, 1 = same)</td><td>' + fm(ms(S.ari)) + '</td></tr>' +
+      '<tr><td>Over time: &lambda;<sub>2</sub> of the largest group</td><td>' + (S.lam2.length ? (function (m) { return m.min.toFixed(2) + ' / ' + m.max.toFixed(2) + ' / ' + m.mean.toFixed(2) + ' / ' + m.std.toFixed(2); })(ms(S.lam2)) : 'n/a') + '</td></tr>' +
+      '<tr><td>Storage, full table (1 bit per cell)</td><td>' + Math.ceil(N * N / 8) + ' bytes</td></tr>' +
+      '<tr><td>Storage, upper triangle (1 bit per pair)</td><td>' + Math.ceil(N * (N - 1) / 16) + ' bytes</td></tr>' +
+      '<tr><td>Storage, CSR (2 bytes per entry, 2 per row pointer)</td><td>' + (4 * g.edges + 2 * (N + 1)) + ' bytes</td></tr>';
+    var ws = tasks.filter(function (t) { return t.phase === 'working'; }), h = '';
+    if (!ws.length) h = 'No group is working right now.';
+    else {
+      var W = ws.map(function (ta) { return ws.map(function (tb) { var sum = 0; ta.members.forEach(function (i) { tb.members.forEach(function (j) { sum += A[i * N + j]; }); }); return sum; }); });
+      h = '<table class="t"><tbody><tr><th></th>' + ws.map(function (t) { return '<th>Task ' + t.id + '</th>'; }).join('') + '</tr>' + ws.map(function (t, a) { return '<tr><th>Task ' + t.id + ' (' + t.members.length + ')</th>' + W[a].map(function (v) { return '<td>' + v + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>';
+    }
+    $('wm').innerHTML = h;
+    var rows = (ana && ana.info.length) ? ana.info.slice().sort(function (a, b) { return b.n - a.n; }).slice(0, 4).map(function (o) { return '<tr><td>' + o.n + ' people</td><td>' + (o.lam === null ? 'n/a' : o.lam.toFixed(2)) + '</td><td>' + o.nPos + ' / ' + o.nNeg + '</td><td>' + o.cut + '</td><td>person ' + o.centre + ' (' + o.ecc + ' hops)</td></tr>'; }).join('') : '<tr><td colspan="5">no linked group of 3 or more yet</td></tr>';
+    $('fv').tBodies[0].innerHTML = '<tr><th>Linked group</th><th>&lambda;<sub>2</sub></th><th>sides</th><th>links across</th><th>best entry</th></tr>' + rows;
+    $('gc').textContent = lastG ? lastG.txt : 'No group has been formed yet.';
+  }
+
+  // ---- statistics
+  function ms(a) {
+    if (!a.length) return null;
+    var m = a.reduce(function (x, y) { return x + y; }, 0) / a.length;
+    var v = a.length > 1 ? a.reduce(function (x, y) { return x + (y - m) * (y - m); }, 0) / (a.length - 1) : 0;
+    return { min: Math.min.apply(null, a), max: Math.max.apply(null, a), mean: m, std: Math.sqrt(v) };
+  }
+  function fm(s) { return s ? s.min.toFixed(0) + ' / ' + s.max.toFixed(0) + ' / ' + s.mean.toFixed(2) + ' / ' + s.std.toFixed(2) : 'n/a'; }
+  function fm1(s) { return s ? s.min.toFixed(1) + ' / ' + s.max.toFixed(1) + ' / ' + s.mean.toFixed(1) + ' / ' + s.std.toFixed(1) : 'n/a'; }
+  function report() {
+    var a = S.asked ? (100 * S.accepted / S.asked).toFixed(1) : 'n/a';
+    var fill = S.sizes.length ? (100 * S.sizes.reduce(function (x, y) { return x + y; }, 0) / S.sizeTarget.reduce(function (x, y) { return x + y; }, 0)).toFixed(1) : 'n/a';
+    return { started: S.started, done: S.done, failed: S.failed, success: S.started - tasks.length ? (100 * S.done / (S.done + S.failed || 1)).toFixed(1) : 'n/a', accept: a, fill: fill, size: ms(S.sizes), swI: ms(S.swInst), hops: ms(S.hops), gAg: S.gChecks ? (100 * S.gAgree / S.gChecks).toFixed(1) : 'n/a' };
+  }
+  function renderStats() {
+    var r = report();
+    $('st').tBodies[0].innerHTML =
+      '<tr><td>Simulated time</td><td colspan="4">' + simT.toFixed(0) + ' s</td></tr>' +
+      '<tr><td>Requests started / done / failed</td><td colspan="4">' + r.started + ' / ' + r.done + ' / ' + r.failed + '</td></tr>' +
+      '<tr><td>Acceptance of those asked</td><td colspan="4">' + r.accept + ' %</td></tr>' +
+      '<tr><td>Members found vs wanted</td><td colspan="4">' + r.fill + ' %</td></tr>' +
+      '<tr><th></th><th colspan="4">min / max / mean / std</th></tr>' +
+      '<tr><td>Group size</td><td colspan="4">' + fm(r.size) + '</td></tr>' +
+      '<tr><td>Hops from the beacon, members</td><td colspan="4">' + fm(r.hops) + '</td></tr>' +
+      '<tr><td>Time until all members are at the site (s)</td><td colspan="4">' + fm1(ms(S.assemble)) + '</td></tr>' +
+      '<tr><td>Leader switches per task, re-picked each moment</td><td colspan="4">' + fm(r.swI) + '</td></tr>' +
+      '<tr><td>Request deliveries lost / accepted replies lost</td><td colspan="4">' + S.reqLost + ' / ' + S.repLost + '</td></tr>' +
+      '<tr><td>Group checks run / passed</td><td colspan="4">' + S.gChecks + ' / ' + S.gOk + '</td></tr>' +
+      '<tr><td>Requests / valid group existed / group formed (rate)</td><td colspan="4">' + S.trials + ' / ' + S.valid + ' / ' + S.formed + ' (' + (S.valid ? (100 * S.formed / S.valid).toFixed(1) + ' %' : 'n/a') + '), wrong picks ' + S.bad + '</td></tr>' +
+      '<tr><td>Group check agrees with the plain coverage rule</td><td colspan="4">' + r.gAg + ' %</td></tr>' +
+      '<tr><td>Leader switches per task, locked (this model)</td><td colspan="4">0 / 0 / 0.00 / 0.00</td></tr>';
+    $('log').textContent = logLines.slice(-10).join('\n');
+  }
+
+  // ---- drawing
+  var net = $('net'), nctx = net.getContext('2d'), mat = $('mat'), mctx = mat.getContext('2d'), lay = $('lay'), lctx = lay.getContext('2d');
+  var C = {};
+  function readColors() { var cs = getComputedStyle(document.documentElement); ['bg','panel','ink','muted','line','accent','link','arena','ok','no'].forEach(function (k) { C[k] = cs.getPropertyValue('--' + k).trim(); }); }
+  readColors(); setInterval(readColors, 3000);
+  function fit(canvas, ctx) {
+    var r = canvas.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); return { w: r.width, h: r.height };
+  }
+  function geom(size) { var S0 = Math.min(size.w, size.h) / 2 * (P.arena >= 50 ? 0.88 : 0.76); return { cx: size.w / 2 + (P.arena >= 50 ? 0 : size.w * 0.02), cy: size.h / 2 + (P.arena >= 50 ? 0 : size.h * 0.04), S: S0, ar: Math.max(3.5, Math.min(10, S0 * 0.05 * Math.sqrt(18 / Math.max(10, people.length)))) }; }
+  function sx(g, x) { return g.cx + x * g.S; } function sy(g, y) { return g.cy + y * g.S; }
+
+  // a person is drawn in the colours of ALL their skills: one skill = one colour, two = half and half, three = thirds
+  function pie(ctx, x, y, r, p, shadow) {
+    var n = p.m.length, k;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI); ctx.fillStyle = SKC[p.m[0]];
+    if (shadow) { ctx.shadowColor = 'rgba(40,30,10,0.25)'; ctx.shadowBlur = 5; ctx.shadowOffsetY = 2; }
+    ctx.fill(); ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    if (n < 2) return;
+    for (k = 1; k < n; k++) {
+      var a0 = Math.PI / 2 + k * 2 * Math.PI / n, a1 = Math.PI / 2 + (k + 1) * 2 * Math.PI / n;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, r, a0, a1); ctx.closePath(); ctx.fillStyle = SKC[p.m[k]]; ctx.fill();
+    }
+  }
+  function drawNet() {
+    var size = fit(net, nctx), g = geom(size), ctx = nctx, N = people.length, i, j; g.ar = Math.max(3, 0.5 * P.space * P.dot * g.S / P.arena); curGeom = g;
+    ctx.clearRect(0, 0, size.w, size.h); var overlay = [];   // labels are collected here and drawn last, on top of everything
+    ctx.beginPath(); ctx.arc(g.cx, g.cy, g.S, 0, 2 * Math.PI); ctx.fillStyle = C.panel; ctx.shadowColor = 'rgba(70,55,25,0.18)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 6; ctx.fill(); ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0; ctx.lineWidth = 3; ctx.strokeStyle = C.line; ctx.stroke();
+    // (coordinator is drawn after the people)
+    // social groups: a faint dotted outline around the people who walk together
+    if (P.outl && P.follow >= 50) {
+      var gm = {}; people.forEach(function (p, ii) { if (p.st === 'free' || p.st === 'asked') (gm[p.g] = gm[p.g] || []).push(ii); });
+      Object.keys(gm).forEach(function (key) {
+        var m = gm[key]; if (m.length < 2) return;
+        var cx0 = 0, cy0 = 0; m.forEach(function (ii) { cx0 += people[ii].x; cy0 += people[ii].y; }); cx0 /= m.length; cy0 /= m.length;
+        var rmax = 0; m.forEach(function (ii) { rmax = Math.max(rmax, Math.hypot(people[ii].x - cx0, people[ii].y - cy0)); });
+        ctx.beginPath(); ctx.arc(sx(g, cx0), sy(g, cy0), rmax * g.S + g.ar + 5, 0, 2 * Math.PI); ctx.setLineDash([2, 3]); ctx.lineWidth = 1; ctx.strokeStyle = C.muted; ctx.globalAlpha = 0.5; ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+      });
+    }
+    // links: a line wherever two people are within range
+    for (i = 0; i < N; i++) for (j = i + 1; j < N; j++) {
+      if (A[i * N + j] !== 1) continue;
+      var a = people[i], b = people[j], bold = a.task && a.task === b.task && a.task.phase === 'working' && a.task.set[i] && a.task.set[j];
+      ctx.beginPath(); ctx.moveTo(sx(g, a.x), sy(g, a.y)); ctx.lineTo(sx(g, b.x), sy(g, b.y));
+      if (P.spec && !bold && ana && ana.gcol) {   // colour by detected group; a link between two groups mixes both colours
+        var c1 = GCOL[ana.gcol[i] % GCOL.length], c2 = GCOL[ana.gcol[j] % GCOL.length], st2 = c1;
+        if (c1 !== c2) { st2 = ctx.createLinearGradient(sx(g, a.x), sy(g, a.y), sx(g, b.x), sy(g, b.y)); st2.addColorStop(0, c1); st2.addColorStop(1, c2); }
+        ctx.lineCap = 'round'; ctx.strokeStyle = st2; ctx.globalAlpha = 0.9; ctx.lineWidth = 2.8; ctx.stroke();
+      } else { ctx.lineCap = 'round'; ctx.strokeStyle = bold ? C.ink : C.link; ctx.globalAlpha = bold ? 0.75 : 0.9; ctx.lineWidth = bold ? 4 : 2.6; ctx.stroke(); }
+    }
+    ctx.globalAlpha = 1;
+    // tasks: beacon in call phase, group disc while working
+    tasks.forEach(function (t) {
+      var x = sx(g, t.x), y = sy(g, t.y);
+      if (t.phase === 'call') {
+        ctx.beginPath(); ctx.arc(x, y, (P.BR / P.arena) * g.S, 0, 2 * Math.PI); ctx.globalAlpha = 0.07; ctx.fillStyle = C.accent; ctx.fill(); ctx.globalAlpha = 1;
+        ctx.setLineDash([6, 5]); ctx.lineWidth = 1.4; ctx.strokeStyle = C.accent; ctx.stroke(); ctx.setLineDash([]);
+        t.relay.forEach(function (e) { var a = people[e[0]], b = people[e[1]]; ctx.beginPath(); ctx.moveTo(sx(g, a.x), sy(g, a.y)); ctx.lineTo(sx(g, b.x), sy(g, b.y)); ctx.lineWidth = 1.6; ctx.strokeStyle = C.accent; ctx.globalAlpha = 0.8; ctx.stroke(); ctx.globalAlpha = 1; });
+        tower(ctx, x, y, Math.max(16, g.ar * 3), C.accent, 2, Math.floor(simT * 3) % 4);
+        overlay.push({ t: 'call ' + t.skills.map(function (s) { return SK[s]; }).join('+') + ' (' + Math.max(0, t.tDecide - simT).toFixed(0) + ' s)', x: x, y: y - Math.max(16, g.ar * 3) / 2 - 12 });
+      } else {
+        ctx.beginPath(); ctx.arc(x, y, (t.rad + 0.05) * g.S, 0, 2 * Math.PI); ctx.globalAlpha = 0.1; ctx.fillStyle = C.ink; ctx.fill(); ctx.globalAlpha = 1;
+        ctx.lineWidth = 1.2; ctx.strokeStyle = C.ink; ctx.stroke();
+        { ctx.beginPath(); ctx.arc(x, y, t.ringR * g.S, 0, 2 * Math.PI); ctx.setLineDash([3, 3]); ctx.lineWidth = 1; ctx.strokeStyle = C.ink; ctx.globalAlpha = 0.6; ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }   // arrival ring: a member counts as arrived once inside it
+        overlay.push({ t: 'Task ' + t.id + ' ' + t.skills.map(function (s) { return SK[s]; }).join('+') + ', ' + t.members.length + ' people, ' + (t.arrived ? Math.max(0, t.endAt - simT).toFixed(0) + ' s left' : 'arriving ' + t.members.filter(function (ix) { return people[ix].st === 'working'; }).length + '/' + t.members.length), x: x, y: y - (t.rad + 0.08) * g.S });
+      }
+    });
+    // people
+    for (i = 0; i < N; i++) {
+      var p = people[i], x2 = sx(g, p.x), y2 = sy(g, p.y), inGroup = p.task && p.task.phase === 'working';
+      if (P.fied && ana && ana.halo[i]) {
+        ctx.beginPath(); ctx.arc(x2, y2, g.ar + 4.5, 0, 2 * Math.PI); ctx.fillStyle = ana.halo[i] > 0 ? '#E8A33D' : '#4A90B8'; ctx.globalAlpha = 0.35; ctx.fill(); ctx.globalAlpha = 1;
+      }
+      pie(ctx, x2, y2, g.ar, p, true);
+      ctx.beginPath(); ctx.arc(x2, y2, g.ar, 0, 2 * Math.PI); ctx.lineWidth = 2.5; ctx.strokeStyle = C.panel; ctx.stroke();
+      if (p.st === 'asked' && p.task && p.task.hop[i] > 0) { ctx.fillStyle = C.accent; ctx.font = '700 10px Nunito, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillText('h' + p.task.hop[i], x2, y2 - g.ar - 6); }
+      if (p.st === 'asked') {
+        ctx.beginPath(); ctx.arc(x2, y2, g.ar + 3, 0, 2 * Math.PI); ctx.lineWidth = 2;
+        if (p.ans > 0) { ctx.strokeStyle = C.ok; } else { ctx.strokeStyle = C.no; }
+        ctx.stroke(); ctx.setLineDash([]);
+      }
+      if (p.task && (p.st === 'going' || p.st === 'working')) {   // member of a beacon group: a thin white ring (edged so it also shows on a light page)
+        ctx.beginPath(); ctx.arc(x2, y2, g.ar + 2.2, 0, 2 * Math.PI); ctx.lineWidth = 3; ctx.strokeStyle = C.ink; ctx.globalAlpha = 0.45; ctx.stroke(); ctx.globalAlpha = 1;
+        ctx.beginPath(); ctx.arc(x2, y2, g.ar + 2.2, 0, 2 * Math.PI); ctx.lineWidth = 1.4; ctx.strokeStyle = '#FFFFFF'; ctx.stroke();
+      }
+      if (g.ar >= 7) { ctx.fillStyle = '#22303A'; ctx.font = '600 ' + Math.round(g.ar * (p.m.length > 1 ? 0.62 : 0.95)) + 'px Nunito, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(skStr(p), x2, y2 + 0.5); }
+      if (inGroup && p.task.leader === i) {
+        ctx.beginPath(); ctx.arc(x2, y2, g.ar + 4, 0, 2 * Math.PI); ctx.lineWidth = 3; ctx.strokeStyle = C.ink; ctx.stroke();
+        overlay.push({ t: 'LEADER', x: x2, y: y2 - g.ar - 10 });
+      }
+    }
+    // coordinator: walks in the arena, has no links; dotted line to the key location she is heading to
+    var cc = coord, cx0 = sx(g, cc.x), cy0 = sy(g, cc.y);
+    if (cc.order) { var ox = sx(g, cc.order.x), oy = sy(g, cc.order.y); ctx.beginPath(); ctx.moveTo(cx0, cy0); ctx.lineTo(ox, oy); ctx.setLineDash([2, 4]); ctx.lineWidth = 1; ctx.strokeStyle = C.accent; ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); ctx.arc(ox, oy, 5, 0, 2 * Math.PI); ctx.lineWidth = 1.5; ctx.strokeStyle = C.accent; ctx.stroke(); }
+    if (P.fixed) { if (!tasks.some(function (t) { return t.phase === 'call'; })) { towerBack(ctx, cx0, cy0, Math.max(16, g.ar * 3)); tower(ctx, cx0, cy0, Math.max(16, g.ar * 3), '#FFFFFF', 2, 0); } }   // beacon view: the beacon itself, drawn as in the prototype's display
+    else { ctx.fillStyle = C.ink; ctx.fillRect(cx0 - 8, cy0 - 8, 16, 16);
+    ctx.fillStyle = C.panel; ctx.font = '700 11px Nunito, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('C', cx0, cy0 + 0.5); }
+    if (!P.fixed) { ctx.fillStyle = C.muted; ctx.font = '500 11px Nunito, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillText('Coordinator', cx0 + 11, cy0 - 9); }
+    var placed = [];
+    overlay.sort(function (a, b) { return (b.t === 'LEADER') - (a.t === 'LEADER'); });   // leader tags stay on their person; other labels move up to clear them
+    overlay.forEach(function (o) {   // dark translucent pill with white text: readable on any colour, above people, links and the beacon
+      ctx.font = '700 11px Nunito, sans-serif'; var w = ctx.measureText(o.t).width + 14, h = 18, x0 = Math.max(2, Math.min(size.w - w - 2, o.x - w / 2)), y0 = Math.max(2, o.y - h + 2), tries = 0;
+      while (tries++ < 6 && placed.some(function (q) { return x0 < q.x + q.w + 2 && x0 + w + 2 > q.x && y0 < q.y + q.h + 2 && y0 + h + 2 > q.y; })) y0 -= h + 3;
+      placed.push({ x: x0, y: y0, w: w, h: h });
+      ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x0, y0, w, h, 9); else ctx.rect(x0, y0, w, h); ctx.fillStyle = 'rgba(18,26,34,0.45)'; ctx.fill();
+      ctx.fillStyle = '#FFFFFF'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(o.t, x0 + w / 2, y0 + h / 2 + 0.5);
+    });
+  }
+  // the beacon icon from the prototype's display: a lattice tower with a dot on top and radio waves left and right (0 to 3 arcs, growing)
+  // dark translucent disc behind the beacon icon so links crossing it never hide it
+  function towerBack(ctx, x, y, H) { ctx.beginPath(); ctx.arc(x, y + H * 0.04, H * 0.62, 0, 2 * Math.PI); ctx.fillStyle = 'rgba(18,26,34,0.45)'; ctx.fill(); }
+  function tower(ctx, x, y, H, col, lw, frame) {
+    var top = y - H / 2, base = y + H / 2, hw = 0.27 * H;
+    ctx.save(); ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = lw; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(x, top, 0.075 * H, 0, 2 * Math.PI); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x, top + 0.075 * H); ctx.lineTo(x - hw, base); ctx.moveTo(x, top + 0.075 * H); ctx.lineTo(x + hw, base);
+    ctx.moveTo(x - 0.13 * H, top + 0.45 * H); ctx.lineTo(x + 0.13 * H, top + 0.45 * H); ctx.moveTo(x - 0.2 * H, top + 0.73 * H); ctx.lineTo(x + 0.2 * H, top + 0.73 * H);
+    ctx.moveTo(x - 0.35 * H, base); ctx.lineTo(x + 0.35 * H, base); ctx.stroke();
+    for (var k = 1; k <= 3; k++) if (frame >= k) { var r = 0.1 * H + 0.12 * H * k; ctx.beginPath(); ctx.arc(x, top, r, Math.PI * 0.72, Math.PI * 1.28); ctx.stroke(); ctx.beginPath(); ctx.arc(x, top, r, -Math.PI * 0.28, Math.PI * 0.28); ctx.stroke(); }
+    ctx.restore();
+  }
+  function star(ctx, x, y, r) { ctx.beginPath(); for (var k = 0; k < 10; k++) { var rad = k % 2 === 0 ? r : r * 0.45, ang = -Math.PI / 2 + k * Math.PI / 5; ctx.lineTo(x + rad * Math.cos(ang), y + rad * Math.sin(ang)); } ctx.closePath(); }
+
+  function drawMat() {
+    var size = fit(mat, mctx), ctx = mctx, Wd = size.w, N = people.length, order = [], i, j;
+    ctx.clearRect(0, 0, Wd, Wd);
+    for (i = 0; i < N; i++) order.push(i);
+    if ($('sortm').checked) {
+      var key = function (idx) { var p = people[idx]; return p.task && p.task.phase === 'working' ? p.task.id : 1e6; };
+      order.sort(function (a, b) { return key(a) - key(b) || a - b; });
+    }
+    var cell = Wd / N; ctx.fillStyle = C.bg; ctx.fillRect(0, 0, Wd, Wd);
+    var ink = getComputedStyle(document.documentElement).getPropertyValue('--ink').trim() || '#16212C';
+    ctx.fillStyle = C.ink;
+    for (i = 0; i < N; i++) for (j = 0; j < N; j++) {
+      if (i === j) continue; var oi = order[i], oj = order[j]; if (A[oi * N + oj] !== 1) continue;
+      ctx.globalAlpha = 1; ctx.fillRect(j * cell, i * cell, Math.max(1, cell - 0.5), Math.max(1, cell - 0.5));
+    }
+    ctx.globalAlpha = 1;
+  }
+  function drawLayers() {
+    var size = fit(lay, lctx), ctx = lctx, w = size.w, h = size.h;
+    ctx.clearRect(0, 0, w, h);
+    var y0 = 24, y1 = h * 0.45, y2 = h - 26;
+    ctx.fillStyle = C.muted; ctx.font = '500 11px IBM Plex Mono, monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText('L0', 6, y0); ctx.fillText('L1', 6, y1); ctx.fillText('L2', 6, y2);
+    ctx.fillStyle = C.ink; ctx.fillRect(w / 2 - 11, y0 - 11, 22, 22);
+    var nt = tasks.length, free = 0, busy = 0;
+    people.forEach(function (p) { if (p.task && p.task.phase === 'working') busy++; else free++; });
+    tasks.forEach(function (t, k) {
+      var tx = w * (k + 1) / (nt + 1);
+      ctx.beginPath(); ctx.moveTo(w / 2, y0 + 11); ctx.lineTo(tx, y1 - 12); ctx.lineWidth = 1.2; ctx.strokeStyle = C.muted; ctx.stroke();
+      ctx.beginPath(); ctx.arc(tx, y1, 12, 0, 2 * Math.PI); ctx.fillStyle = t.phase === 'working' ? C.ink : C.accent; ctx.fill();
+      ctx.fillStyle = C.muted; ctx.font = '500 11px Nunito, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('Task ' + t.id + (t.phase === 'working' ? ' (' + t.members.length + ')' : ' calling'), tx, y1 + 22);
+      if (t.phase === 'working') t.members.forEach(function (idx, a) {
+        var mx = tx + (a - (t.members.length - 1) / 2) * 12;
+        ctx.beginPath(); ctx.moveTo(tx, y1 + 12); ctx.lineTo(mx, y2 - 8); ctx.lineWidth = 0.8; ctx.strokeStyle = C.link; ctx.stroke();
+        ctx.beginPath(); ctx.arc(mx, y2, t.leader === idx ? 7 : 5, 0, 2 * Math.PI); ctx.fillStyle = SKC[people[idx].s]; ctx.fill();
+        if (t.leader === idx) { ctx.lineWidth = 2; ctx.strokeStyle = C.ink; ctx.stroke(); }
+      });
+    });
+    ctx.fillStyle = C.muted; ctx.font = '500 12px Nunito, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    ctx.fillText(P.fixed ? 'Beacon (fixed, no links)' : 'Coordinator (no links)', w / 2, y0 + 26);
+    ctx.fillText(free + ' free people (not in any group) and ' + busy + ' working', w / 2, h - 4);
+  }
+
+  function renderAll() { drawNet(); drawMat(); drawLayers(); renderStats(); renderGraph(); }
+
+  // ---- controls
+  function legend() {
+    var h = '';
+    for (var k = 0; k < P.K; k++) h += '<span><i class="sw" style="background:' + SKC[k] + '"></i>Skill ' + SK[k] + '</span>';
+    h += '<span><i class="sw" style="border:2px solid var(--ok)"></i>asked, accepted</span><span><i class="sw" style="border:2px solid var(--no)"></i>asked, declined</span>' +
+      '<span><i class="sw" style="border:2px dashed var(--muted);background:transparent"></i>walking group</span>' +
+      '<span><i class="sw" style="border:2px solid #fff;outline:1px solid var(--muted);background:transparent"></i>in a beacon group</span>' +
+      '<span><i class="sw" style="border:3px solid var(--ink);background:transparent"></i>leader</span>' + (P.fied ? '<span><i class="sw" style="background:#E8A33D;opacity:.5"></i><i class="sw" style="background:#4A90B8;opacity:.5"></i>Fiedler sides</span>' : '');
+    $('legend').innerHTML = h;
+    var b = ''; for (k = 0; k < P.K; k++) b += '<label class="check"><input type="checkbox" data-k="' + k + '"' + (k < 2 ? ' checked' : '') + '>' + SK[k] + '</label>';
+    $('skillBoxes').innerHTML = b;
+  }
+  var reg = [];
+  function bind(id, key, fmt, cb) {
+    var el = $(id), out = $(id + 'Out');
+    function sync() { P[key] = +el.value; out.textContent = fmt(P[key]); if (cb) cb(); }
+    el.addEventListener('input', sync); sync(); reg.push([el, out, fmt, key]);
+  }
+
+  // ---- two scopes of the same simulator in one page: each has its own world (people, beacon, random numbers, settings);
+  // both keep running, the buttons only choose which one is shown and edited
+  var BEACON_PRESET = { meas: true, N: 10, K: 7, spp: 2, tmn: 2, tmx: 3, arena: 12, BR: 30, R: 5, pA: 0.8, perSkill: 6, dur: 10, interval: 30, maxG: 1, spread: 1.8, hops: 2, fixed: true, spec: false, follow: 100, arrive: 3, dot: 1, space: 1.6 };
+  function tipx(term, tip, cls) { return '<span class="tip' + (cls || '') + '" tabindex="0" data-tip="' + tip + '">' + term + '</span>'; }
+  var TXT = {
+    beacon: function () {
+      return '<b>Beacon view (proof-of-concept scope).</b> Ten people walk around one fixed beacon. The coordinator asks for 2 or 3 of the ' + tipx('skills', 'Each person holds ' + P.spp + ' of the seven skills A to G. A node shows all of them in its colours, with the letters on top.') + '; those who accept form a group with ' + tipx('one leader', 'The member who covers the most requested skills. A tie goes to the lowest id, the same rule the board runs.') + '. &ldquo;PoC trials&rdquo; runs 5 runs of 40 requests against the 90 % line, counting only ' + tipx('valid', 'A request is valid when the people who would ACCEPT together hold every requested skill. The hardware trials use the same definition.') + ' requests. <i>Simulated: it supports the hardware result and does not replace it.</i> ' + tipx('Locked', 'Settings that could change the result are greyed out so every run is repeatable. Switch to the wide view to unlock them.') + ' settings are greyed out. Hover a person for details; space pauses.';
+    },
+    wide: function () {
+      return '<b>Wide view, an extension.</b> More people, a large area, a coordinator who walks and several groups at once. It shows how the idea might scale and is not part of the proof-of-concept verdict, which rests on the hardware trials.';
+    }
+  };
+
+  var banner = document.createElement('p'); banner.className = 'sub'; banner.style.cssText = 'margin:2px 0 4px;padding:6px 10px;border-left:4px solid var(--accent);font-size:14px;line-height:1.45';
+  var tog = document.createElement('div'); tog.className = 'row'; tog.style.margin = '0';
+  tog.innerHTML = '<button id="vb" type="button" class="primary">Beacon view (PoC scope)</button><button id="vw" type="button">Wide view (extension)</button>';
+  var h1 = document.querySelector('h1'); document.getElementById('lead').insertAdjacentElement('afterend', tog); tog.insertAdjacentElement('afterend', banner);
+  var longDesc = { style: {} };
+  bind('n', 'N', function (v) { return v; }, function () { if (people.length !== P.N) { resizePeople(); } });
+  bind('k', 'K', function (v) { return v; }, function () { people.forEach(function (p) { if (p.m.some(function (k) { return k >= P.K; })) assignSkills(p); }); legend(); });
+  bind('spp', 'spp', function (v) { return v; }, function () { people.forEach(assignSkills); });
+  bind('tmn', 'tmn', function (v) { return v; }, function () { if (P.tmx < P.tmn) { P.tmx = P.tmn; $('tmx').value = P.tmn; $('tmxOut').textContent = P.tmn; } });
+  bind('tmx', 'tmx', function (v) { return v; }, function () { if (P.tmn > P.tmx) { P.tmn = P.tmx; $('tmn').value = P.tmx; $('tmnOut').textContent = P.tmx; } });
+  bind('r', 'R', function (v) { return v + ' m'; });
+  bind('br', 'BR', function (v) { return v + ' m'; });
+  bind('cv', 'cspeed', function (v) { return v + ' m/s'; });
+  bind('spr', 'spread', function (v) { return v + ' m'; });
+  bind('fol', 'follow', function (v) { return v + ' %'; });
+  bind('arv', 'arrive', function (v) { return v + ' m'; });
+  bind('sps', 'space', function (v) { return v.toFixed(1) + ' m'; });
+  bind('dtz', 'dot', function (v) { return v + 'x'; });
+  bind('cp', 'copies', function (v) { return v; });
+  bind('ar', 'arena', function (v) { return v + ' m'; });
+  $('meas').addEventListener('change', function (e) { P.meas = e.target.checked; });
+  $('outl').addEventListener('change', function (e) { P.outl = e.target.checked; });
+  $('spec').addEventListener('change', function (e) { P.spec = e.target.checked; });
+  bind('pa', 'pA', function (v) { return Math.round(v * 100) + ' %'; });
+  bind('ps', 'perSkill', function (v) { return v >= 6 ? 'no limit' : v; });
+  bind('du', 'dur', function (v) { return v; });
+  bind('iv', 'interval', function (v) { return v; });
+  bind('mg', 'maxG', function (v) { return v; });
+  bind('hp', 'hops', function (v) { return v === 0 ? 'none' : (v >= 10 ? 'no limit' : v); });
+  $('gnn').addEventListener('change', function (e) { P.gnn = e.target.checked; });
+  bind('sp', 'speed', function (v) { return v.toFixed(1) + ' m/s'; });
+  function resizePeople() {
+    // changing the number of people restarts the run (memory matrix is rebuilt)
+    build(); renderAll();
+  }
+  $('auto').addEventListener('change', function (e) { P.auto = e.target.checked; });
+  $('play').addEventListener('click', function () { running = !running; $('play').textContent = running ? 'Pause' : 'Play'; });
+  $('place').addEventListener('click', function () {
+    var sk = []; document.querySelectorAll('#skillBoxes input').forEach(function (c) { if (c.checked) sk.push(+c.dataset.k); });
+    if (!sk.length) sk = [0];
+    if (activeCount() >= P.maxG) { log('Coordinator: too many active groups, request not placed'); return; }
+    order(sk);
+  });
+  $('reset').addEventListener('click', function () { if ($('rs').checked) $('seed').value = Math.floor(Math.random() * 1e9); setSeed(+$('seed').value); build(); renderAll(); });
+  function fastForward(seconds) {
+    var keepRun = running; running = false; inFF = true;
+    setSeed(+$('seed').value); build();
+    var dt = 0.1, n = Math.round(seconds / dt);
+    for (var i = 0; i < n; i++) step(dt);
+    var r = report();
+    var txt = 'Fast-forward ' + seconds + ' s, seed ' + $('seed').value + ', ' + P.N + ' people, ' + P.K + ' skills, R=' + P.R + ' m, beacon range ' + P.BR + ' m, arena radius ' + P.arena + ' m, measured delivery ' + (P.meas ? 'on' : 'off') + ', accept ' + Math.round(P.pA * 100) + ' %, ' + P.perSkill + ' per skill, task ' + P.dur + ' s, every ' + P.interval + ' s, max ' + P.maxG + ' groups, relay hops ' + (P.hops >= 10 ? 'no limit' : P.hops) + ', members per skill ' + (P.perSkill >= 6 ? 'no limit' : P.perSkill) + '\n' +
+      'requests ' + r.started + ' | done ' + r.done + ' | failed ' + r.failed + ' | acceptance ' + r.accept + ' % | members found vs wanted ' + r.fill + ' %\n' +
+      'min / max / mean / std\n' +
+      'group size                         ' + fm(r.size) + '\n' +
+      'hops from beacon, members          ' + fm(r.hops) + '\n' +
+      'time until all at the site (s)     ' + fm1(ms(S.assemble)) + '\n' +
+      'leader switches, re-picked each moment ' + fm(r.swI) + '\n' +
+      'leader switches, locked            0 / 0 / 0.00 / 0.00\n' +
+      'deliveries lost (request / reply)  ' + S.reqLost + ' / ' + S.repLost + '\n' +
+      'largest linked group over time     ' + fm(ms(S.big)) + '\n' +
+      'group checks run / passed          ' + S.gChecks + ' / ' + S.gOk + ' (check ' + (P.gnn ? 'on' : 'off') + ')\n' +
+      'check agrees with plain rule       ' + r.gAg + ' %\n' +
+      'mean degree over time              ' + fm(ms(S.degMean)) + '\n' +
+      'components over time               ' + fm(ms(S.comps));
+    $('ffText').textContent = txt; running = keepRun; inFF = false; analyse(); renderAll();
+    return { r: r, txt: txt };
+  }
+
+
+  // ---- zoom lens: shows the area under the cursor enlarged, with ids, links and their lengths in metres
+  var zc = document.createElement('canvas'), zx = zc.getContext('2d'), ZS = 420;
+  zc.style.cssText = 'position:fixed;z-index:8;pointer-events:none;border:1px solid var(--line);border-radius:10px;background:var(--panel);box-shadow:0 4px 18px rgba(0,0,0,.18);display:none;width:' + ZS + 'px;height:' + ZS + 'px';
+  zc.width = ZS * 2; zc.height = ZS * 2; document.body.appendChild(zc);
+  function pill(ctx, txt, x, y, font) {
+    ctx.font = font; var w = ctx.measureText(txt).width + 10, h = parseInt(font.replace(/[^0-9 ]/g, '').trim().split(' ').pop(), 10) + 6;
+    ctx.fillStyle = C.panel; ctx.globalAlpha = 0.9; ctx.fillRect(x - w / 2, y - h / 2, w, h); ctx.globalAlpha = 1;
+    ctx.fillStyle = C.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt, x, y + 1);
+  }
+  function drawLens(e) {
+    if (!curGeom) return;
+    var r = net.getBoundingClientRect(), g = curGeom, wx = (e.clientX - r.left - g.cx) / g.S, wy = (e.clientY - r.top - g.cy) / g.S, tp = (e.pid !== undefined && people[e.pid]) ? people[e.pid] : null, LZ = (P.arena >= 50 ? 25 : 6) / P.arena, N = people.length, i, j, near = [], nearest = -1, nd = 1e9;
+    for (i = 0; i < N; i++) { var dd = Math.hypot(people[i].x - wx, people[i].y - wy); if (dd < LZ * 1.15) near.push(i); if (dd < nd) { nd = dd; nearest = i; } }
+    if (tp) { wx = tp.x; wy = tp.y; near = []; nd = 1e9; for (i = 0; i < N; i++) { var d2 = Math.hypot(people[i].x - wx, people[i].y - wy); if (d2 < LZ * 1.15) near.push(i); if (d2 < nd) { nd = d2; nearest = i; } } }   // phone: the window stays on the tapped person and follows them
+    if (e.touch ? (!near.length || nd > LZ) : Math.hypot(wx, wy) > 1.03) { zc.style.display = 'none'; net.style.cursor = ''; return; }
+    var zs = e.touch ? Math.max(200, Math.min(ZS, window.innerWidth - 16, window.innerHeight * 0.5)) : ZS;
+    zc.style.width = zc.style.height = zs + 'px'; zc.style.pointerEvents = e.touch ? 'auto' : 'none';
+    if (e.touch) { zc.style.left = Math.max(4, (window.innerWidth - zs) / 2) + 'px'; zc.style.top = Math.max(4, window.innerHeight - zs - 8) + 'px'; }   // phone: fixed at the bottom, so the arena stays tappable
+    else { zc.style.left = Math.max(4, Math.min(window.innerWidth - zs - 4, e.clientX - zs / 2)) + 'px'; zc.style.top = Math.max(4, Math.min(window.innerHeight - zs - 4, e.clientY - zs / 2)) + 'px'; }   // centred on the pointer; the pointer itself is hidden while the zoom is open   // computer: the window follows the mouse
+    zc.style.display = 'block'; net.style.cursor = e.touch ? '' : 'none';
+    var VR = P.arena >= 50 ? 25 : 6;   // fixed zoom radius in metres (25 m in the 100 m wide view, 6 m in the PoC view)
+    var ctx = zx, W = ZS * 2, u = W / 640, k = (W / 2) / LZ * 0.92, ox = W / 2, oy = W / 2;
+    function X(x) { return ox + (x - wx) * k; } function Y(y) { return oy + (y - wy) * k; }
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, W); ctx.fillStyle = C.panel; ctx.fillRect(0, 0, W, W);
+    ctx.fillStyle = C.muted; ctx.font = '500 20px Nunito, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.fillText('zoom ' + VR.toFixed(1) + ' m radius: number in circle = person id, number on line = length in m', 14, 10);
+    tasks.forEach(function (t) {
+      var bx = X(t.x), by = Y(t.y);
+      if (t.phase === 'call') {
+        ctx.beginPath(); ctx.arc(bx, by, (P.BR / P.arena) * k, 0, 2 * Math.PI); ctx.globalAlpha = 0.12; ctx.fillStyle = C.accent; ctx.fill(); ctx.globalAlpha = 1;
+        ctx.setLineDash([10, 8]); ctx.lineWidth = 2; ctx.strokeStyle = C.accent; ctx.stroke(); ctx.setLineDash([]);
+        t.relay.forEach(function (e) { var ua = people[e[0]], ub = people[e[1]]; ctx.beginPath(); ctx.moveTo(X(ua.x), Y(ua.y)); ctx.lineTo(X(ub.x), Y(ub.y)); ctx.lineWidth = 3; ctx.strokeStyle = C.accent; ctx.globalAlpha = 0.8; ctx.stroke(); ctx.globalAlpha = 1; });
+        tower(ctx, bx, by, 34 * u, C.accent, 3 * u, Math.floor(simT * 3) % 4);
+      } else {
+        ctx.beginPath(); ctx.arc(bx, by, (t.rad + 0.05) * k, 0, 2 * Math.PI); ctx.globalAlpha = 0.12; ctx.fillStyle = C.ink; ctx.fill(); ctx.globalAlpha = 1; ctx.lineWidth = 2; ctx.strokeStyle = C.ink; ctx.stroke();
+      }
+    });
+    ctx.fillStyle = C.panel; ctx.globalAlpha = 0.92; ctx.fillRect(0, 0, W, 78 * u); ctx.globalAlpha = 1;
+    ctx.fillStyle = C.muted; ctx.font = '500 15px Nunito, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.font = '500 20px Nunito, sans-serif'; ctx.fillText('zoom ' + VR.toFixed(1) + ' m radius: number in circle = person id, number on line = length in m', 14, 10); ctx.font = '500 15px Nunito, sans-serif';
+    ctx.fillText(P.fixed ? 'white line: linked (within range); thick dark edge: the beacon group' : (P.spec ? 'colour = detected group (Fiedler); two colours = link between groups; white: beacon group' : 'green: same group; white: beacon group; orange: between groups'), 14, 36); ctx.fillText('red tint and dashed edge: beacon area; grey disc: working group', 14, 56);
+    var pr = people[nearest];
+    ctx.beginPath(); ctx.arc(X(pr.x), Y(pr.y), P.R / P.arena * k, 0, 2 * Math.PI); ctx.setLineDash([6, 6]); ctx.lineWidth = 2; ctx.strokeStyle = C.accent; ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = C.accent; ctx.font = '600 18px Nunito, sans-serif'; ctx.textBaseline = 'alphabetic'; ctx.fillText('R = ' + P.R + ' m around person ' + nearest, 14, W - 14);
+    var labs = [], L = [], LW = 13 * u;
+    for (i = 0; i < near.length; i++) for (j = i + 1; j < near.length; j++) {
+      var a = near[i], b = near[j]; if (A[a * N + b] !== 1) continue;
+      var pa = people[a], pb = people[b], inTa = pa.task && pa.task.phase === 'working' && pa.task.set[a], inTb = pb.task && pb.task.phase === 'working' && pb.task.set[b], cross = !P.fixed && ((pa.g !== pb.g) || (!!inTa !== !!inTb) || (inTa && inTb && pa.task !== pb.task)), task = pa.task && pa.task === pb.task && pa.task.phase === 'working' && pa.task.set[a] && pa.task.set[b];
+      var x1 = X(pa.x), y1 = Y(pa.y), x2 = X(pb.x), y2 = Y(pb.y), dl = Math.hypot(x2 - x1, y2 - y1) || 1;
+      L.push({ ca: P.spec && ana && ana.gcol ? GCOL[ana.gcol[a] % GCOL.length] : null, cb: P.spec && ana && ana.gcol ? GCOL[ana.gcol[b] % GCOL.length] : null, x1: x1, y1: y1, x2: x2, y2: y2, ux: (x2 - x1) / dl, uy: (y2 - y1) / dl, dl: dl, task: task, cross: cross, len: Math.hypot(pa.x - pb.x, pa.y - pb.y) * P.arena, ox: 0, oy: 0 });
+    }
+    // links are straight. Edges of all links are drawn first, then the fills, so links that cross or overlap merge into one shape
+    L.sort(function (p1, p2) { return (p1.task ? 1 : 0) - (p2.task ? 1 : 0); });   // the beacon group's links are drawn last, on top
+    function pass(list, edge) {
+      list.forEach(function (l) {
+        ctx.beginPath(); ctx.moveTo(l.x1, l.y1); ctx.lineTo(l.x2, l.y2); ctx.lineCap = 'round';
+        var gr0 = null; if (!l.task && l.ca) { if (l.ca === l.cb) gr0 = l.ca; else { gr0 = ctx.createLinearGradient(l.x1, l.y1, l.x2, l.y2); gr0.addColorStop(0, l.ca); gr0.addColorStop(1, l.cb); } }   // link between two detected groups: a mix of their two colours
+        if (edge) { ctx.lineWidth = (l.task ? 13 : (P.fixed ? 12 : 9)) * u; ctx.strokeStyle = l.task ? '#10202B' : (gr0 || (P.fixed ? '#5B6B7A' : (l.cross ? '#E07A1F' : '#2E9E5B'))); }
+        else { ctx.lineWidth = 9 * u; ctx.strokeStyle = gr0 || ((l.task || P.fixed) ? (P.fixed ? '#E9ECF0' : '#FFFFFF') : (l.cross ? '#E07A1F' : '#2E9E5B')); }
+        ctx.stroke(); ctx.lineCap = 'butt';
+      });
+    }
+    var Lo = L.filter(function (l) { return !l.task; }), Lt = L.filter(function (l) { return l.task; });
+    pass(Lo, true); pass(Lo, false); pass(Lt, true); pass(Lt, false);
+    L.forEach(function (l) {
+      var best = null, ts = [0.5, 0.36, 0.64, 0.26, 0.74, 0.2, 0.8];
+      for (var ti = 0; ti < ts.length && !best; ti++) {
+        var lx = l.x1 + (l.x2 - l.x1) * ts[ti], ly = l.y1 + (l.y2 - l.y1) * ts[ti], clash = false;
+        labs.forEach(function (o) { if (Math.abs(o[1] - lx) < 34 * u && Math.abs(o[2] - ly) < 15 * u) clash = true; });
+        near.forEach(function (pi) { if (Math.hypot(X(people[pi].x) - lx, Y(people[pi].y) - ly) < 24 * u) clash = true; });
+        if (!clash) best = [lx, ly];
+      }
+      if (!best) best = [(l.x1 + l.x2) / 2, (l.y1 + l.y2) / 2];
+      labs.push([l.len.toFixed(1), best[0], best[1], '#10202B']);
+    });
+    labs.forEach(function (l) { ctx.font = '700 ' + Math.round(14 * u) + 'px IBM Plex Mono, monospace'; ctx.fillStyle = l[3]; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'; ctx.lineWidth = 3.5 * u; ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.strokeText(l[0], l[1], l[2] + 1); ctx.fillText(l[0], l[1], l[2] + 1); });
+    var rr = 14 * u;
+    near.forEach(function (idx) {
+      var p = people[idx], x = X(p.x), y = Y(p.y);
+      if (P.fied && ana && ana.halo && ana.halo[idx]) { ctx.beginPath(); ctx.arc(x, y, rr + 8, 0, 2 * Math.PI); ctx.fillStyle = ana.halo[idx] > 0 ? '#E8A33D' : '#4A90B8'; ctx.globalAlpha = 0.35; ctx.fill(); ctx.globalAlpha = 1; }
+      pie(ctx, x, y, rr, p, false); ctx.beginPath(); ctx.arc(x, y, rr, 0, 2 * Math.PI); ctx.lineWidth = 3; ctx.strokeStyle = C.panel; ctx.stroke();
+      if (p.st === 'free' && tasks.some(function (t) { return t.phase === 'call' && t.hop[idx] >= 0; })) { ctx.beginPath(); ctx.arc(x, y, rr + 4, 0, 2 * Math.PI); ctx.lineWidth = 2; ctx.strokeStyle = C.accent; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]); }
+      if (p.st === 'asked') { ctx.beginPath(); ctx.arc(x, y, rr + 4, 0, 2 * Math.PI); ctx.lineWidth = 3; ctx.strokeStyle = p.ans > 0 ? C.ok : C.no; ctx.stroke(); }
+      if (p.task && p.task.phase === 'working' && p.task.leader === idx) { ctx.beginPath(); ctx.arc(x, y, rr + 6, 0, 2 * Math.PI); ctx.lineWidth = 4; ctx.strokeStyle = C.ink; ctx.stroke(); }
+      ctx.fillStyle = '#22303A'; ctx.font = '800 ' + Math.round((idx > 99 ? 11 : 15) * u) + 'px Nunito, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(idx), x, y + 1);
+      pill(ctx, skStr(p), x + rr + 6, y - rr - 2, '700 ' + Math.round(11 * u) + 'px Nunito, sans-serif');
+    });
+    // the fixed beacon, drawn last so it is not lost under the links: a light disc behind the icon keeps it readable
+    if (P.fixed && !tasks.some(function (t) { return t.phase === 'call'; })) { var fbx = X(0), fby = Y(0); if (Math.hypot(fbx - ox, fby - oy) < W * 0.8) { ctx.beginPath(); towerBack(ctx, fbx, fby, 34 * u * 1.3); tower(ctx, fbx, fby, 34 * u, '#FFFFFF', 3 * u, 0); } }
+  }
+  // the zoom keeps updating every frame while the pointer is on the arena; it follows the mouse on a computer, and on a phone it
+  // opens on a tap, stays until you tap the zoom window itself, and moves when you tap or drag on the arena
+  var lensP = null;
+  net.addEventListener('mousemove', function (e) { lensP = { clientX: e.clientX, clientY: e.clientY, touch: false }; drawLens(lensP); });
+  net.addEventListener('mouseleave', function () { lensP = null; zc.style.display = 'none'; net.style.cursor = ''; });
+  function touchLens(e) {
+    var t = e.touches && e.touches[0]; if (!t || !curGeom) return;
+    var r = net.getBoundingClientRect(), g = curGeom, wx = (t.clientX - r.left - g.cx) / g.S, wy = (t.clientY - r.top - g.cy) / g.S, best = -1, bd = 1e9;
+    people.forEach(function (p, i) { var d = Math.hypot(p.x - wx, p.y - wy); if (d < bd) { bd = d; best = i; } });
+    if (best < 0 || bd > 8 / P.arena) return;
+    lensP = { clientX: t.clientX, clientY: t.clientY, touch: true, pid: best }; drawLens(lensP);
+  }
+  net.addEventListener('touchstart', touchLens, { passive: true }); net.addEventListener('touchmove', touchLens, { passive: true });
+  zc.addEventListener('click', function () { lensP = null; zc.style.display = 'none'; });
+  net.style.touchAction = 'pan-y';
+  $('spd').addEventListener('change', function (e) { speedMul = +e.target.value; });
+  document.addEventListener('keydown', function (e) { if (e.code === 'Space' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'SELECT') { e.preventDefault(); $('play').click(); } });
+  var tip = document.createElement('div'); tip.style.cssText = 'position:fixed;z-index:9;pointer-events:none;background:#16212C;color:#fff;font:12px IBM Plex Sans,system-ui,sans-serif;padding:6px 8px;border-radius:6px;display:none;max-width:220px;line-height:1.35'; document.body.appendChild(tip);
+  net.addEventListener('mousemove', function (e) {
+    if (!curGeom) return; var r = net.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, g = curGeom, N = people.length, best = -1, bd = 1e9, i;
+    for (i = 0; i < N; i++) { var dd = Math.hypot(sx(g, people[i].x) - mx, sy(g, people[i].y) - my); if (dd < bd) { bd = dd; best = i; } }
+    if (best < 0 || bd > g.ar + 6) { tip.style.display = 'none'; return; }
+    var p = people[best], deg = 0; for (i = 0; i < N; i++) deg += A[best * N + i];
+    var stt = { free: 'free, walking', asked: p.ans > 0 ? 'asked, accepted' : 'asked, declined', going: 'going to the site', working: 'working in a group' }[p.st];
+    tip.innerHTML = 'Person ' + best + ', skills ' + skStr(p) + '<br>links now: ' + deg + '<br>' + stt + (p.task && p.task.leader === best && p.st === 'working' ? '<br>LEADER' : '');
+    tip.style.left = (e.clientX + 14) + 'px'; tip.style.top = (e.clientY + 14) + 'px'; tip.style.display = 'block';
+  });
+  net.addEventListener('mouseleave', function () { tip.style.display = 'none'; });
+  $('dl').addEventListener('click', function () {
+    var r = report(), txt = 'Beacon Network Simulator v7, report\nsimulated time ' + simT.toFixed(0) + ' s, seed ' + $('seed').value + ', ' + P.N + ' people, ' + P.K + ' skills, R=' + P.R + ' m, beacon range ' + P.BR + ' m, arena radius ' + P.arena + ' m, measured delivery ' + (P.meas ? 'on' : 'off') + ', accept ' + Math.round(P.pA * 100) + ' %, relay hops ' + (P.hops >= 10 ? 'no limit' : P.hops) + ', group check ' + (P.gnn ? 'on' : 'off') + '\n\n' + $('st').innerText + '\n\n' + $('gm').innerText + '\n\n' + $('ffText').textContent + '\n\nEvent log\n' + logLines.join('\n') + '\n';
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain' })); a.download = 'simulator_v5_report.txt'; document.body.appendChild(a); a.click(); a.remove();
+  });
+  // repeat the same setting over many seeds: every seed gives different starting groups and positions
+  // the 5 x 40 trial plan of the PoC question (L-23), run in the simulator: per-run rate = group formed / valid group existed
+  function pocTrials() {
+    var keepRun = running, base = +$('seed').value, rates = [], rows = [], r, wrong = 0, trialsAll = 0, validAll = 0;
+    running = false; inFF = true;
+    for (r = 0; r < 5; r++) {
+      setSeed(base + r); build();
+      var guard = 0; while (S.trials < 40 && guard++ < 200000) step(0.1);
+      var rate = S.valid ? S.formed / S.valid : NaN; rates.push(rate); wrong += S.bad; trialsAll += S.trials; validAll += S.valid;
+      rows.push('run ' + (r + 1) + ' (seed ' + (base + r) + '): ' + S.trials + ' requests, valid group existed ' + S.valid + ', formed ' + S.formed + ', rate ' + (100 * rate).toFixed(1) + ' %, wrong picks ' + S.bad);
+    }
+    var ok = rates.filter(function (v) { return !isNaN(v); }), mean = ok.reduce(function (a, b) { return a + b; }, 0) / ok.length;
+    var sd = Math.sqrt(ok.reduce(function (a, b) { return a + (b - mean) * (b - mean); }, 0) / Math.max(1, ok.length - 1)), worst = Math.min.apply(null, ok);
+    var txt = 'PoC trials in the simulator (SIMULATED, not hardware)\n' + P.N + ' people, ' + P.K + ' skills, ' + P.spp + ' per person, task ' + P.tmn + '-' + P.tmx + ' skills, accept ' + Math.round(P.pA * 100) + ' %, members per skill ' + (P.perSkill >= 6 ? 'no limit' : P.perSkill) + ', measured delivery ' + (P.meas ? 'on' : 'off') + ', beacon ' + (P.fixed ? 'fixed' : 'walking coordinator') + '\n' + rows.join('\n') + '\n' +
+      'mean ' + (100 * mean).toFixed(1) + ' %  s ' + (100 * sd).toFixed(1) + ' %  worst run ' + (100 * worst).toFixed(1) + ' %\n' +
+      'margin to the 90 % line: from the mean ' + (100 * mean - 90).toFixed(1) + ' points, from the worst run ' + (100 * worst - 90).toFixed(1) + ' points\n' +
+      'requests ' + trialsAll + ', valid group existed ' + validAll + ' (' + (100 * validAll / trialsAll).toFixed(0) + ' %), wrong picks ' + wrong + '\n' +
+      'pass line (mean >= 90 %): ' + (mean >= 0.9 ? 'PASS' : 'FAIL');
+    $('ffText').textContent = txt; setSeed(base); build(); running = keepRun; inFF = false; analyse(); renderAll();
+    return { rates: rates, mean: mean, sd: sd, worst: worst, wrong: wrong, valid: validAll, trials: trialsAll, txt: txt };
+  }
+  $('poc').addEventListener('click', pocTrials);
+  function batch(n, secs) {
+    var base = +$('seed').value, rows = [], i;
+    function mean(a) { return a.length ? a.reduce(function (x, y) { return x + y; }, 0) / a.length : NaN; }
+    for (i = 0; i < n; i++) {
+      $('seed').value = base + i; fastForward(secs);
+      rows.push({ succ: 100 * S.done / Math.max(1, S.done + S.failed), size: mean(S.sizes), asm: mean(S.assemble), comps: mean(S.comps), big: mean(S.big), lost: S.reqLost + S.repLost, acc: S.asked ? 100 * S.accepted / S.asked : NaN });
+    }
+    $('seed').value = base;
+    function col(k) { var a = rows.map(function (r) { return r[k]; }).filter(function (v) { return !isNaN(v); }), m = ms(a); return m ? m.min.toFixed(1) + ' / ' + m.max.toFixed(1) + ' / ' + m.mean.toFixed(2) + ' / ' + m.std.toFixed(2) : 'n/a'; }
+    var txt = n + ' seeds (' + base + ' to ' + (base + n - 1) + '), ' + secs + ' s each, ' + P.N + ' people, ' + P.K + ' skills, R=' + P.R + ' m, beacon range ' + P.BR + ' m, arena radius ' + P.arena + ' m, walking ' + P.speed + ' m/s, measured delivery ' + (P.meas ? 'on' : 'off') + ', copies ' + P.copies + ', accept ' + Math.round(P.pA * 100) + ' %\n' +
+      'min / max / mean / std over seeds\n' +
+      'requests that formed a group (%)   ' + col('succ') + '\n' +
+      'mean group size                    ' + col('size') + '\n' +
+      'seconds until all at the site      ' + col('asm') + '\n' +
+      'components (mean over time)        ' + col('comps') + '\n' +
+      'largest linked group (mean)        ' + col('big') + '\n' +
+      'deliveries lost per run            ' + col('lost') + '\n' +
+      'acceptance of those asked (%)      ' + col('acc');
+    $('ffText').textContent = txt; return { rows: rows, txt: txt };
+  }
+  $('bt').addEventListener('click', function () { $('bt').textContent = 'Running...'; setTimeout(function () { batch(20, 900); $('bt').textContent = 'Run 20 seeds (15 min each) and report'; }, 30); });
+  $('ff').addEventListener('click', function () { fastForward(900); });
+  window.__v5 = { logs: function () { return logLines; }, groupRule: groupRule, tau: function (v) { SPEC_TAU = v; }, show: show, poc: pocTrials,  batch: function (n, secs, seed) { if (seed) $('seed').value = seed; return batch(n, secs); }, minGap: function () { var m = 1e9, c = 0, N = people.length; for (var i = 0; i < N; i++) for (var j = i + 1; j < N; j++) { if (people[i].st === 'working' && people[j].st === 'working') continue; var d = Math.hypot(people[i].x - people[j].x, people[i].y - people[j].y) * P.arena; if (d < m) m = d; if (d < P.space * 0.9) c++; } return [m, c]; }, jacobi: jacobi, ana: function () { return ana; }, pRT: pRT, pMsg: pMsg, fast: function (sec, seed) { $('seed').value = seed; return fastForward(sec); }, P: P, state: function () { return { people: people, tasks: tasks, A: A, simT: simT, S: S }; } };
+
+  // ---- main loop
+  var last = performance.now(), acc = 0, prevPos = null, prevC = [0, 0];
+  function snapPrev() { prevPos = people.map(function (p) { return [p.x, p.y]; }); prevC = [coord.x, coord.y]; }
+  function frame(now) {
+    // fixed 0.1 s steps (same as fast-forward), so the same seed always gives the same run, whatever the frame rate
+    acc += Math.min(0.25, (now - last) / 1000); last = now;
+    while (acc >= 0.1) {
+      acc -= 0.1;
+      if (running) { snapPrev(); for (var q = 0; q < speedMul; q++) { if (q === speedMul - 1) snapPrev(); step(0.1); } stepOther(); }
+    }
+    // draw between the last two steps so the motion is smooth; the simulation itself is unchanged
+    var al = running ? Math.min(1, acc / 0.1) : 1, saved = null;
+    if (running && prevPos && prevPos.length === people.length) {
+      saved = people.map(function (p) { return [p.x, p.y]; }); var sc = [coord.x, coord.y];
+      people.forEach(function (p, i) { p.x = prevPos[i][0] + (p.x - prevPos[i][0]) * al; p.y = prevPos[i][1] + (p.y - prevPos[i][1]) * al; });
+      coord.x = prevC[0] + (coord.x - prevC[0]) * al; coord.y = prevC[1] + (coord.y - prevC[1]) * al;
+    }
+    renderAll();
+    if (lensP) drawLens(lensP);   // keep the zoom window live while things move
+    if (saved) { people.forEach(function (p, i) { p.x = saved[i][0]; p.y = saved[i][1]; }); coord.x = sc[0]; coord.y = sc[1]; } requestAnimationFrame(frame);
+  }
+  legend(); setSeed(+$('seed').value); build();
+  // ---- worlds
+  var worlds = {}, cur = 'wide';
+  function capture() { return { P: Object.assign({}, P), seed: seedState, people: people, groups: groups, A: A, coord: coord, tasks: tasks, simT: simT, nextReq: nextReq, nextId: nextId, logLines: logLines, S: S, ana: ana, fied: fied, lastAna: lastAna, lastG: lastG, seedBox: $('seed').value }; }
+  function restore(w) { Object.assign(P, w.P); seedState = w.seed; people = w.people; groups = w.groups; A = w.A; coord = w.coord; tasks = w.tasks; simT = w.simT; nextReq = w.nextReq; nextId = w.nextId; logLines = w.logLines; S = w.S; ana = w.ana; fied = w.fied; lastAna = w.lastAna; lastG = w.lastG; }
+  function syncDom(w) {
+    reg.forEach(function (r) { r[0].value = P[r[3]]; r[2] && (r[1].textContent = r[2](P[r[3]])); });
+    ['meas', 'outl', 'auto', 'gnn', 'spec'].forEach(function (k) { $(k).checked = !!P[k]; });
+    $('seed').value = w.seedBox; legend();
+  }
+  // in the PoC view everything that could change the result is locked; only view-only options, speed, seed and the report buttons stay free
+  var LOCK = ['n', 'k', 'spp', 'tmn', 'tmx', 'ar', 'br', 'r', 'pa', 'du', 'iv', 'mg', 'spr', 'fol', 'hp', 'sp', 'sps', 'arv', 'cv', 'cp', 'meas', 'gnn', 'auto', 'place', 'spec'];
+  function applyLock(on) {
+    LOCK.forEach(function (id) { var el = $(id); if (!el) return; el.disabled = on; var fl = el.closest('.field') || el.closest('label'); if (fl) fl.style.opacity = on ? 0.45 : ''; });
+    document.querySelectorAll('#skillBoxes input').forEach(function (c) { c.disabled = on; });
+    var sb = $('skillBoxes'); if (sb) sb.style.opacity = on ? 0.45 : '';
+    $('rs').checked = !on; $('rs').disabled = on;   // PoC view: Reset replays the same seed, so a run can be repeated
+  }
+  worlds.wide = capture();
+  Object.assign(P, BEACON_PRESET); setSeed(20261201); $('seed').value = 20261201; build(); worlds.beacon = capture(); worlds.beacon.seedBox = 20261201;
+  restore(worlds.wide); $('seed').value = worlds.wide.seedBox;
+  function show(name) {
+    document.querySelectorAll('.wo').forEach(function (e) { e.style.display = name === 'beacon' ? 'none' : ''; });
+    worlds[cur] = capture(); worlds[cur].seedBox = $('seed').value;
+    restore(worlds[name]); cur = name; syncDom(worlds[name]);
+    $('modeTitle').textContent = name === 'beacon' ? '| v7 beacon view (PoC scope)' : '| v7 wide view (extension, not the PoC)';
+    banner.innerHTML = TXT[name](); longDesc.style.display = name === 'beacon' ? 'none' : '';
+    applyLock(name === 'beacon');
+    $('place').textContent = name === 'beacon' ? 'Place beacon now' : 'Coordinator: place beacon now';
+    $('vb').className = name === 'beacon' ? 'primary' : ''; $('vw').className = name === 'wide' ? 'primary' : '';
+    prevPos = null; ana = ana || null; analyse(); renderAll();
+  }
+  $('vb').addEventListener('click', function () { show('beacon'); }); $('vw').addEventListener('click', function () { show('wide'); });
+  // the world that is not shown keeps running in the background
+  function stepOther() {
+    var other = cur === 'beacon' ? 'wide' : 'beacon', keep = capture(), sb = worlds[other].seedBox;
+    restore(worlds[other]); for (var q = 0; q < speedMul; q++) step(0.1); worlds[other] = capture(); worlds[other].seedBox = sb; restore(keep);
+  }
+  show('beacon');
+  requestAnimationFrame(function (t) { last = t; frame(t); });
+})();
+</script>
+</body>
+</html>
