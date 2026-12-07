@@ -1,0 +1,14 @@
+run,trials,valid_exists,formed,rate_pct,wrong,no_report
+0,10,8,8,100.0,0,0
+1,40,36,36,100.0,0,0
+2,40,30,30,100.0,0,0
+3,40,34,34,100.0,0,0
+4,40,34,34,100.0,0,0
+5,40,26,26,100.0,0,0
+mean_pct,100.0
+std_pct,0.0
+worst_pct,100.0
+margin_mean_to_90,10.0
+margin_worst_to_90,10.0
+wrong_total,0
+valid_total,160
