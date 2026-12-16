@@ -1,0 +1,227 @@
+% Uses the real IEEEtran class when IEEEtran.cls is present; otherwise a two-column
+% article stand-in with similar margins, so the file always compiles.
+\IfFileExists{IEEEtran.cls}{\documentclass[conference]{IEEEtran}}{\documentclass[10pt,twocolumn]{article}}
+\makeatletter
+\@ifclassloaded{IEEEtran}{}{%
+  \usepackage[letterpaper,top=0.75in,bottom=1in,left=0.625in,right=0.625in,columnsep=0.25in]{geometry}
+  \usepackage{mathptmx}
+  \providecommand{\IEEEauthorblockN}[1]{#1\\}
+  \providecommand{\IEEEauthorblockA}[1]{\small #1}
+  \newenvironment{IEEEkeywords}{\par\small\noindent\textit{Index Terms}---}{\par}
+}
+\makeatother
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array,colortbl}
+\usepackage{graphicx}
+\usepackage{adjustbox}
+\usepackage{float}
+\usepackage{verbatim}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{xcolor}
+\usepackage{url}
+
+\emergencystretch=2em
+\renewcommand{\arraystretch}{1.1}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\pend}[1]{\textsf{\textbf{[PENDING: #1]}}}
+\newcommand{\req}[1]{\textsc{reqsu-}#1}
+\newcommand{\sm}{\footnotesize}
+\newcommand{\fitcol}[1]{\begin{adjustbox}{max width=\columnwidth}#1\end{adjustbox}}
+
+
+\begin{document}
+\title{Interindividual Position Tracking and Subdividing:\\Gate 2 Proof of Concept Report}
+\author{\IEEEauthorblockN{Andrei Prodan (6317869)}
+\IEEEauthorblockA{Project I -- Proposal, Planning \& Prototyping (247-519-VA), Vanier College\\
+Instructor: John Salik \quad|\quad Gate 2 report, December 2026}}
+\date{}
+\maketitle
+
+\begin{abstract}
+A beacon should form one subgroup with one leader, from the people who accept a task request, that covers every skill of the task. We tested whether it does so in at least 90\,\% of the trials where such a subgroup exists (\req{08}), and whether its radio link delivers at least 27 of 30 messages at 30\,m (\req{02}, risk R1). The threshold was fixed in the logbook before testing. On hardware, ten scripted participants and the beacon ran five runs of 40 trials with fixed seeds. Of 200 trials, 160 had a valid subgroup; the beacon formed a correct one in all 160 (mean 100\,\%, $s=0\,\%$, worst run 100\,\%, margin 11.1\,\%) with no wrong picks. Outdoors at 30\,m, five runs of 30 pings returned 90 of 150 round trips (60\,\%, worst run 9 of 30) against a threshold of 135, so \req{02} was not met. The selection logic passes; the link does not reach 30\,m reliably. We recommend integration with conditions: the range condition must be closed by testing a better link or by revising the requirement to a range that measures at 90\,\% or better.
+\end{abstract}
+\begin{IEEEkeywords}
+ESP-NOW, ESP32, group formation, proof of concept, range
+\end{IEEEkeywords}
+
+\section{Introduction and PoC Question}
+This paper builds on the proposal ``Interindividual Position Tracking and Subdividing'' \cite{proposal} and on our Gate 1 report \cite{gate1}. The proposal's problem is that groups with varied skills have difficulty dividing themselves into subgroups that can complete a task. Its objective is that, from 10 participants with random skills and random acceptance, one subgroup with one leader covers every skill of a random task in at least 90\,\% of the trials where such a subgroup exists. This is a single-author project; no teammate's results are used.
+
+The proposal's own proof-of-concept plan targeted risk R1, that messages are not delivered reliably at 30\,m, with the pass line of 27 of 30 messages received outdoors \cite{proposal}. At Gate 1 this risk ranked first (probability 3, consequence 3) \cite{gate1}. The Gate 1 report proposed to proceed with conditions, namely an outdoor 30\,m test or a revised range, and planned relaying and a larger crowd for Gate 2. No Gate 1 outcome was communicated to us, so we treat those conditions as the ones to close.
+
+The question of this paper is the proposal's objective (\req{08}): from 10 participants with random skills and random acceptance, does the beacon form one subgroup with one leader that covers every skill of a random task in at least 90\,\% of the trials where a valid subgroup exists? Selection only matters if participants can be reached, so we also report the R1 range measurement (\req{02}) as a second result: at least 135 of 150 round trips received at 30\,m. Both thresholds were written in logbook entry L-23 on 6 December 2026, before any trial. The range was measured because R1 ranked first at Gate 1; the failure mode and effects analysis of this paper, written after the tests, also ranks it first (Table~\ref{tab:fmea}, RPN 36).
+
+Our changes from the proposal and Gate 1 are the following. (a) The beacon uses a classic ESP32 board instead of the ESP32-S3, on the instructor's advice (verbal, about 23 November 2026). (b) The e-paper display was not built. (c) ESP-NOW runs with Bluetooth Low Energy off, because 447 of 450 pings were answered with it off against 92\,\% with both stacks (L-09 to L-11). (d) Participants in the 200 trials are scripted ESP32 boards, not people with watches; the watch was tested separately (L-12, L-22). (e) Relaying was simulated, not built. (f) A connectivity version of the beacon, with scripted links, was added because the Gate 1 plan included connectivity (Sections~\ref{sec:proto} and~\ref{sec:method}). Apart from (a), which followed the instructor's verbal advice, each change is the author's decision and has not yet been reviewed by the instructor. Section~\ref{sec:proto} describes the prototype, Section~\ref{sec:method} the method, Sections~\ref{sec:res} and~\ref{sec:disc} the results and their discussion, Section~\ref{sec:lim} the limits and Section~\ref{sec:concl} the recommendation.
+
+\section{Prototype and Architecture}\label{sec:proto}
+The subsystem tested is the beacon's selection logic and its radio link. The beacon (B0) is an ELEGOO ESP32 board with an OLED display and a rotary dial. It broadcasts a task request over ESP-NOW, a connectionless Wi-Fi protocol defined by Espressif whose default bit rate is 1\,Mbps \cite{espnow}. Two further ESP32 boards (R1, R2) play the 10 participants, five each, and the watch (Waveshare ESP32-S3-Touch-AMOLED-2.06) is a participant that asks its wearer for consent before it sends a profile (Fig.~\ref{fig:proto}).
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[font=\footnotesize,box/.style={draw,rounded corners=2pt,align=center,minimum height=1.9cm,inner sep=3pt},>=Stealth,lab/.style={above,inner sep=1.5pt,font=\scriptsize}]
+\node[box] (c) at (0,0) {Crowd board\\10 scripted\\participants};
+\node[box] (b) at (3.6,0) {Beacon B0\\(ESP32)};
+\node[box] (w) at (6.4,0) {Watch\\(tested\\separately)};
+\draw[->] ([yshift=5mm]b.west) -- node[lab]{request} ([yshift=5mm]c.east);
+\draw[<-] (b.west) -- node[lab]{profiles} (c.east);
+\draw[->] ([yshift=-5mm]b.west) -- node[lab]{group, leader} ([yshift=-5mm]c.east);
+\draw[<->,dashed] (b) -- (w);
+\end{tikzpicture}
+\caption{Prototype: the crowd board (two ESP32 boards) plays 10 participants; the watch was tested with the beacon separately.}\label{fig:proto}
+\end{figure}
+
+\textbf{Interfaces.} Three messages cross the link (Table~\ref{tab:msg}). All use one packed 8-byte structure (magic, type, run, id, argument, size, leader, members), far below the 250-byte ESP-NOW limit \cite{espnow}.
+
+\begin{table}[!t]
+\caption{The three ESP-NOW messages}\label{tab:msg}
+\centering\footnotesize
+\begin{tabular}{@{}l l l@{}}
+\toprule
+Message & Direction & Carries\\
+\midrule
+REQUEST & beacon $\to$ all & run, requested skills, mode flags\\
+PROFILE & participant $\to$ beacon & id, skills; ids it hears$^{*}$\\
+REPORT & beacon $\to$ all & group size, leader, members\\
+\bottomrule
+\end{tabular}\\[2pt]
+{\footnotesize $^{*}$Connectivity version only. A PROFILE is sent only after ACCEPT.}
+\end{table}
+
+\subsection{Beacon logic}
+Fig.~\ref{fig:logic} states the rule that every test in Section~\ref{sec:method} exercised. It is written in two header files without hardware dependencies, \texttt{group\_logic.h} (skills) and \texttt{conn\_logic.h} (links), which are compiled unchanged into the beacon firmware and, on a PC, into the conformance and replay tests \cite{repo}. The first version (steps 1 to 4) answers \req{08}. The connectivity version adds steps 5 and 6. The simulator's other leader rules (links to people outside the group, locked at formation) are not in the firmware.
+
+\begin{figure}[!t]
+\centering\footnotesize
+\fbox{\begin{minipage}{0.95\columnwidth}
+\textbf{Input:} request $R\subseteq\{A,\dots,G\}$ with $|R|\in\{2,3\}$; for each participant $i=1,\dots,10$ a skill set $S_i$, an accept decision, and (connectivity version) the set $N_i$ of ids it hears.\\[2pt]
+\textbf{1. Request.} Broadcast $R$. Participant $i$ answers only if $S_i\cap R\neq\emptyset$ (filter) and accepts; it then sends its profile.\\
+\textbf{2. Group.} After 9.5\,s, $G$ is the set of participants whose profile arrived.\\
+\textbf{3. Valid.} The group is valid if $\bigcup_{i\in G}S_i\supseteq R$.\\
+\textbf{4. Leader (skills).} $\ell=\arg\max_{i\in G}|S_i\cap R|$; a tie goes to the lowest id.\\
+\textbf{5. Leader (links).} $i$ and $j$ are linked if either reported the other. $\ell=\arg\max_{i\in G}|N_i|$, the member that reported the most ids out of all 10; a tie goes to the lowest id.\\
+\textbf{6. Checks.} \emph{Linked}: the members form one connected graph through links between members. \emph{Reach}: $S_\ell\cup\bigcup S_j\supseteq R$ over the members $j$ linked to $\ell$ (one untrained message-passing step).\\
+\textbf{7. Report.} Broadcast the members and the leader (and the two flags).
+\end{minipage}}
+\caption{Beacon logic for one request. Steps 1 to 4 are the \req{08} rule; steps 5 and 6 are the connectivity version.}\label{fig:logic}
+\end{figure}
+
+\subsection{Simulator and demonstration}
+The simulator models people as nodes and a link as ``within range''; the links form an adjacency matrix, stored in full, as an upper triangle or as compressed sparse rows (CSR). Its wide view is an extension whose 100\,m range and perfect delivery are assumptions. Earlier simulations with invented parameters (L-17, L-18) gave a group in 91\,\% of requests relayed up to 2 hops, against 78\,\% without relay, and 0 leader switches per task with a locked leader, against about 12 when it is re-picked each moment. One untrained message-passing step raised the skills a person can see from 2.8 to 5.0 of 8. In the Gate~1 five-node example~\cite{gate1} the degrees are 3, 2, 3, 3 and 1, and the leader is person 2 (ties go to the lowest number). Fiedler cuts of linked clusters agreed with the walking groups at 0.65, against 0.69 for plain components; they are analysis only.
+
+For the presentation a live demonstration, which is not a measurement, ran the watch (person 9, skills A, C) with two boards playing four scripted participants (persons 1 and 2 with skills B, D and E, F; persons 3 and 4 with A, G and C, G) on a task for A, C and E. Person 3 refuses and person 1 holds no requested skill. The group has three members and the leader is person 2, who hears three others, although the watch covers more skills. In a trial run on 11 December 2026 the beacon and the watch both showed this group and leader, and after REJECT on the watch the beacon showed persons 2 and 4 with ``Missing: A''.
+
+We wrote the beacon firmware, the crowd-board code and the simulator with an AI assistant \cite{claude}. We checked the grouping rule against the simulator on 100\,000 random cases (no difference), replayed every trial independently and ran the code on the boards. The watch consent step was verified in four requests with the beacon (L-22) and is not part of the 200 trials. The code is tagged \texttt{gate2-final} in the repository \cite{repo}.
+
+\section{Method and Setup}\label{sec:method}
+\textbf{Selection test (\req{08}; logbook L-25, 6 December 2026).} The independent variables were the run (1 to 5) and the trial (1 to 40). The dependent variables were the number of trials with a valid subgroup, the number in which the beacon formed a correct one, the wrong picks and the missing reports. We controlled the following: seven skills (A to G); each participant holds 2 of the 7; a task of 2 or 3 random skills; an 80\,\% chance that a participant accepts; 10 participants; the boards about 1\,m apart on a table; BLE off; and one firmware version. These skill and acceptance values are our design choices, not requirements. Seeds were fixed, so the 10 participants stay the same within a run.
+
+A trial counts as valid when the participants who accept together hold every requested skill; the crowd board computes this independently of the beacon. A trial is formed when a valid subgroup existed and the reported group covers every skill with no error. A wrong pick is a member who sent no profile or a wrong leader. A lost message counts against the beacon. Trials without a valid subgroup are counted but are not in the rate. The instrument is the crowd board's counters, which have a resolution of one trial. We repeated the test $n=5$ times and report the mean $\bar x$, the sample spread $s$ and the margin $m=(x_{meas}-x_{thr})/x_{thr}$ from the mean and from the worst run. The threshold is $x_{thr}=90\,\%$. A dry run of 10 trials came first and was not counted. All 200 trial lines were checked against an independent replay of the trial generator.
+
+\textbf{Connectivity test (logbook L-28, written before the runs; result in L-29).} The same 200 trials were repeated with the connectivity version of the beacon, with the pass line written before the runs (11 December 2026): the mean of formed over valid trials at least 90\,\% and no wrong report. Each trial places the 10 people at random points of a $100\times100$ square, and two hear each other within 45 units (about 41\,\% of pairs). Each profile carries the ids its sender hears. A trial is formed when a valid group existed and the reported group, leader, linked flag and reach flag all equal the values computed from the true links. The links are scripted from positions, not measured by radio, because all boards stand on one table; the watch stayed on the table and did not answer. The prediction was at least 98\,\%, from a PC replay of all 200 trials.
+
+\textbf{Range test (\req{02}; logbook L-26, 9 December 2026).} The beacon and the watch were placed 30\,m apart (measured by tape) on open ground in a suburban street with line of sight; the watch was held at chest height. One tap on the watch sent 30 numbered pings, 100\,ms apart; the beacon answered each ping. A message counts as received when the watch receives the answer, so both directions must work. This is stricter than the proposal's wording, which counts messages received by the watch. We planned five runs with a threshold of 27 of 30 per run (135 of 150). We ran seven further rounds after seeing the first five; they are shown but are not part of the verdict. The instrument is the watch's counter of 30. The definition of ``received'' was not written before the test; it is the one used in our earlier hallway tests.
+
+\textbf{Earlier hallway measurements.} Before the outdoor test we measured round-trip delivery indoors in a hallway with a busy radio environment (L-11, L-13 to L-15). The share of pings returned was 99.3\,\% at 1 to 2\,m, 96.7\,\% at 10\,m, 76.7\,\% at 15\,m, 65.6\,\% at 20\,m, 74.7\,\% at 25\,m and 58.1\,\% at 30\,m. These values are indoor values and we do not use them for outdoor predictions beyond 30\,m.
+
+\textbf{Baselines.} The baseline of the selection test is the prediction written before it (L-23): at least 98\,\%, because the same rule gave 100\,\% in simulation (L-08) and only lost frames could lower it. The baseline of the range test is the hallway result at the same distance, 58.1\,\% of round trips at 30\,m (L-13 to L-15).
+
+\section{Results}\label{sec:res}
+\begin{table}[!t]
+\caption{\req{08}: all five runs met the 90\,\% threshold}\label{tab:sel}
+\centering\footnotesize
+\begin{tabular}{@{}c c c c c c@{}}
+\toprule
+Run & Valid & Formed & Rate (\%) & Wrong & No report\\
+\midrule
+1 & 36 & 36 & 100 & 0 & 0\\
+2 & 30 & 30 & 100 & 0 & 0\\
+3 & 34 & 34 & 100 & 0 & 0\\
+4 & 34 & 34 & 100 & 0 & 0\\
+5 & 26 & 26 & 100 & 0 & 0\\
+\midrule
+$\bar x \pm s$ & 32.0 $\pm$ 4.0 & 32.0 $\pm$ 4.0 & 100 $\pm$ 0 & 0 & 0\\
+\bottomrule
+\end{tabular}
+\end{table}
+Table~\ref{tab:sel} lists every run. We recorded 160 trials with a valid subgroup out of 200; in the other 40 the participants who accepted did not together hold every requested skill. The rate was 100\,\% in all five runs: $\bar x = 100\,\%$ and $s=0\,\%$ against a threshold of 90\,\%. The margin is 11.1\,\% from the mean and 11.1\,\% from the worst run (100\,\%). No group contained a member who had not sent a profile, and every request received a report. Runs 2 and 4 were repeated once for a complete serial log and gave the same counts.
+
+\begin{table}[!t]
+\caption{\req{02}: the five planned runs missed the threshold at 30\,m outdoors}\label{tab:rng}
+\centering\footnotesize
+\begin{tabular}{@{}l c c c c c c@{}}
+\toprule
+Run & 1 & 2 & 3 & 4 & 5 & $\bar x \pm s$\\
+\midrule
+Received of 30 & 19 & 14 & 9 & 23 & 25 & 18.0 $\pm$ 6.6\\
+\bottomrule
+\end{tabular}
+\end{table}
+Table~\ref{tab:rng} lists the planned runs: 90 of 150 round trips (60\,\%) against a threshold of 135 (90\,\%). The margin is $-33.3\,\%$ from the mean (18.0 against 27) and $-66.7\,\%$ from the worst run (9 against 27). Seven further rounds gave 24, 27, 29, 24, 26, 11 and 25 of 30 (256 of 360, 71\,\% over all 12 rounds); only two of the 12 rounds reached 27, and no choice of five rounds reaches 135 (the best five total 132). The average signal at the watch was about $-91$\,dBm in the planned runs and $-89$\,dBm over all 12 rounds (range $-95$ to $-86$\,dBm).
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_gate2_results.pdf}
+\caption{Left: every run of \req{08} is at 100\,\%, above the 90\,\% line. Right: only two of the 12 rounds at 30\,m reach 27 of 30; dark bars are the five planned runs.}\label{fig:res}
+\end{figure}
+Figure~\ref{fig:res} shows all runs against the threshold lines.
+
+\begin{table}[!t]
+\caption{Connectivity version (L-28): leader by links and group checks, same 200 trials, scripted links}\label{tab:conn}\setlength{\tabcolsep}{3pt}
+\centering\footnotesize
+\begin{tabular}{@{}c c c c c c c@{}}
+\toprule
+Run & Valid & Formed & Rate (\%) & Wrong & Lead $\neq$ skills & Not linked\\
+\midrule
+1 & 36 & 36 & 100 & 0 & 24 & 20\\
+2 & 30 & 30 & 100 & 0 & 26 & 21\\
+3 & 34 & 34 & 100 & 0 & 24 & 26\\
+4 & 34 & 34 & 100 & 0 & 24 & 20\\
+5 & 26 & 26 & 100 & 0 & 17 & 13\\
+\midrule
+$\bar x \pm s$ & 32.0 $\pm$ 4.0 & 32.0 $\pm$ 4.0 & 100 $\pm$ 0 & 0 & 23.0 & 20.0\\
+\bottomrule
+\end{tabular}
+\end{table}
+The connectivity version gave $\bar x = 100\,\%$ and $s = 0\,\%$ against the same 90\,\% threshold (margin 11.1\,\%, worst run 11.1\,\%), with no wrong report: in all 160 valid trials the leader, the linked check and the message-passing result matched the values computed from the true links. The test exercises the rule: in 115 of the 160 trials the leader chosen by links differs from the one chosen by skills, and in 100 the group is not linked, so the beacon had to report ``not linked'' correctly. Every run is at 100\,\%, so this test cannot show how much margin the beacon has against lost messages. The 10 trial dry run (not counted) gave the same picture. The links are scripted, not measured by radio, and the five runs were made on 11 December 2026, with the watch on the table and silent.
+
+\section{Discussion}\label{sec:disc}
+We predicted at least 98\,\% for \req{08} before testing (L-23); we measured 100\,\%. The prediction came from simulation, where the same rule gave 100\,\%, and from the assumption that only lost frames could lower it. None were lost in 200 trials with the boards about 1\,m apart. The input we trust least is the setting: the boards are close, the participants are scripted and a message starts each trial in place of the coordinator's dial. A rate of 100\,\% in every run also tells us nothing about the margin against lost frames; a run with later or fewer profiles would be needed for that.
+
+We predicted that the range result could fall below the line (L-23), based on hallway results of 8 to 26 of 30. It did: 60\,\% against 90\,\%. The planned rounds varied from 9 to 29 of 30, so losses are not independent from one round to the next; the signal at the watch, about $-90$\,dBm, lies near the edge of what the receiver handles at 1\,Mbps. The 30\,m value from the hallway (0.58) and the outdoor value (0.60 for the planned runs) agree. We trust the round-trip count least: the proposal counts messages received by the watch in one direction. If both directions were equally reliable, the one-way rate would be about 77\,\% for the planned runs, still below 90\,\% (estimate; directions were not recorded separately).
+
+A change that could raise the range is Long Range mode on both devices. Espressif states that it improves sensitivity by about 4\,dB over 802.11b and reaches about 2 to 2.5 times the distance, at 0.25 to 0.5\,Mbps \cite{wifi}. Our messages are a few bytes, so the lower rate costs little, but both ends must enable it and the 9.5\,s collection window must still fit. Raising the antennas and moving the watch away from the body could also help; we have not tested either. The result changes the plan in one way: the supported range of the beacon is not 30\,m until a retest shows it.
+
+\section{Limitations and Risks}\label{sec:lim}
+Of the eight proposal requirements, \req{08} and \req{02} were tested as the PoC; \req{01}, \req{04}, \req{06} and \req{07} were seen working in the demonstration and along the way without a formal test of their own, and \req{03} and \req{05} were not tested. The evidence does not establish the following. The selection test used scripted participants on two radios about 1\,m apart; it does not show behaviour at distance, with real wearers, or with the coordinator's dial. The 80\,\% acceptance and the 2-of-7 skill assignment are our choices; with these values about one trial in five has no valid subgroup, and about 22\,\% of fixed 10-person skill draws lack some skill entirely, so tasks needing that skill can never succeed. The range test is one place, one day, one watch and one beacon, at chest height; one informal check at about 16\,m was not recorded and is not used. No outdoor distance other than 30\,m was measured. The simulator's wide view assumes a 100\,m range and perfect delivery and is not evidence. Position accuracy (R2) and relaying were not tested on hardware. Requirements other than \req{02} and \req{08} were not re-tested in this paper and keep their Gate 1 status.
+
+Remaining risks: R1 (range, FMEA-1) is realised and remains open; R2 (position accuracy) was tested once at Gate~1 (L-16, a 3\,m by 4\,m room with six spots): the mean error was 1.94\,m against a 1.25\,m tolerance, worse than guessing the layout centre (1.24\,m), and the nearest board was right in three of six spots~\cite{gate1}. We treat the signal-strength position as rough guidance and did not repeat it; a larger room would show whether room size caused the error; R3 (filtering) was checked in four watch requests only (L-22). What we would measure next, and on what: the range outdoors at 10, 15, 20 and 30\,m with five rounds of 30 at each distance, recording both the round-trip count and the one-way count; the same range test with Long Range mode enabled on both devices; and the selection test with participants at distance and with real wearers. Until then the proposal's parts that depend on range, position and relaying remain unproven. Table~\ref{tab:fmea} links each remaining risk to a failure mode.
+
+\begin{table*}[!t]
+\caption{Failure mode and effects analysis after the Gate 2 tests. S and O use the 1 to 4 scales of the Gate 1 risk register \cite{gate1}; D is detection (1 detected before use, 4 not detectable in use); RPN $=S\times O\times D$. The ratings are the author's estimates.}\label{tab:fmea}
+\centering\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{@{}l Y Y Y c c c c Y@{}}
+\toprule
+ID & Failure mode & Effect & Evidence & S & O & D & RPN & Action\\
+\midrule
+FMEA-1 (R1) & Request or profile lost at 30\,m & No group forms; the beacon cannot tell a lost request from a refusal & 60\,\% of round trips at 30\,m, about $-90$\,dBm (Table~\ref{tab:rng}) & 3 & 4 & 3 & 36 & Long Range mode, higher antennas; retest at 10 to 30\,m\\
+FMEA-2 (R2) & Signal-strength position outside tolerance & Requests reach the wrong people or miss relevant ones & Mean error 1.94\,m against 1.25\,m, one room \cite{gate1} & 3 & 3 & 3 & 27 & Treat as rough guidance; test in a larger room\\
+FMEA-3 & Links reported by radio differ from the true links & Leader by links is wrong, or a group is wrongly reported as linked & Links scripted, not measured (Table~\ref{tab:conn}) & 2 & 3 & 3 & 18 & Measure neighbour lists from signal strength in Project II\\
+FMEA-4 & Profile lost on its way to the beacon & A member or a needed skill is missing from the group & 320 of 320 valid trials formed in 400 trials at about 1\,m & 3 & 2 & 2 & 12 & Test at distance and with lost frames; resend the profile\\
+FMEA-5 (R3) & Watch filters a request wrongly & A wearer is asked, or skipped, in error & 24/24, 12/12, 10/10 and 4 requests (L-07, L-12, L-22) & 2 & 1 & 2 & 4 & Keep each criterion tested alone\\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\section{Conclusion and Recommendation}\label{sec:concl}
+\req{08} passes: five runs of 40 trials gave 100\,\% ($s=0\,\%$, margin 11.1\,\%) against a threshold of 90\,\%, with no wrong picks. \req{02} is not met: 60\,\% of round trips at 30\,m (margin $-33.3\,\%$) against 90\,\%.
+
+Our Gate 2 outcome is \textbf{integrate with conditions}. The Gate 1 conditions stand as follows: the outdoor 30\,m test was run and failed (open); relaying was simulated only (open); the larger crowd was tested with 10 participants (closed). The selection logic can be integrated now. The condition is that \req{02} is closed by the author during the next semester (Project II, Winter 2027): either a retest at 30\,m with a better link (Long Range mode, higher antennas, a quieter channel), using the same pass line, or a revised requirement, proposed to the instructor with a new pass line written before testing, stating the range that measures at 90\,\% or better, which the hallway data put at about 10\,m and which must be measured outdoors. If the retest fails, the supported operating range narrows, as the proposal's mitigation for R1 allows. The proposal's scope is unchanged except for that range.
+
+The schedule variance is an estimate, because Gate 1 fixed no dated schedule. We take the three items the Gate 1 report planned for Gate 2 as the baseline, with equal weight: the outdoor 30\,m test or revised range, relaying, and a larger crowd. An item earns value only when its condition is met, so $PV=3$ and $EV=1$ (the 10-participant test), and $SV=EV-PV=-2$ items ($-67\,\%$). The 30\,m test was run and failed, and relaying was simulated only. All deliverables were completed on time.
+
+\IfFileExists{IEEEtran.bst}{\bibliographystyle{IEEEtran}}{\bibliographystyle{ieeetr}}
+\bibliography{gate2}
+\end{document}
